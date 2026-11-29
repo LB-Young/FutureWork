@@ -70,6 +70,9 @@ async function refresh({ includeMessages = true } = {}) {
   if (includeMessages && requestedConversation !== selected) return refresh();
   if (includeMessages) {
     const saved = results[2];
+    for (const item of saved) {
+      if (item.client_message_id) pendingMessages.delete(item.client_message_id);
+    }
     const pending = [...pendingMessages.values()]
       .filter((message) => message.conversation_id === requestedConversation
         && !saved.some((item) => item.client_message_id === message.client_message_id));
@@ -116,10 +119,15 @@ function renderChat() {
       ? '<div class="avatar assistant-avatar">✦</div>' : avatar(speakerAgent || item);
     const approvalCard = message.approval ? `<div class="task-card"><span class="task-card-label">待我审批</span><h4>${escapeHtml(message.approval_description)}</h4><button class="approve-action" data-approval="${message.approval_id}" data-decision="approve">批准</button><button class="approve-action" data-approval="${message.approval_id}" data-decision="reject" style="margin-left:15px;color:#a08373">拒绝</button></div>` : '';
     const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${message.task_id}">查看任务分派</button></div>` : '';
-    return `<div class="message-row ${own ? 'mine' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble">${renderMessageText(message.text)}${approvalCard}${taskCard}</div></div></div>`;
+    const deliveryCard = message.deliveryError ? `<div class="delivery-error">发送状态尚未确认 <button class="retry-message" data-message="${escapeHtml(message.client_message_id)}">用同一消息 ID 重试</button></div>` : '';
+    return `<div class="message-row ${own ? 'mine' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble">${renderMessageText(message.text)}${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
   }).join('');
   document.querySelectorAll('.approve-action').forEach((button) => button.addEventListener('click', () => decideApproval(button.dataset.approval, button.dataset.decision)));
   document.querySelectorAll('.task-action').forEach((button) => button.addEventListener('click', () => viewTask(button.dataset.task)));
+  document.querySelectorAll('.retry-message').forEach((button) => button.addEventListener('click', () => {
+    const message = pendingMessages.get(button.dataset.message);
+    if (message) void deliverMessage(message);
+  }));
   $('#chatBody').scrollTop = $('#chatBody').scrollHeight;
 }
 
@@ -146,32 +154,50 @@ async function selectConversation(id) {
   } catch (error) { showToast(error.message); }
 }
 
-async function sendMessage(event) {
+async function deliverMessage(message) {
+  if (message.sending) return;
+  message.sending = true;
+  message.deliveryError = false;
+  if (selected === message.conversation_id) renderChat();
+  try {
+    await api(`/conversations/${encodeURIComponent(message.conversation_id)}/messages`, {
+      method: 'POST', body: JSON.stringify({ client_message_id: message.client_message_id, body: message.text })
+    });
+  } catch (error) {
+    // A long running task may outlive its HTTP response. Check the saved message
+    // before reporting failure; never put an accepted message back in the composer.
+    let saved = !pendingMessages.has(message.client_message_id);
+    if (!saved) {
+      try {
+        const history = await api(`/conversations/${encodeURIComponent(message.conversation_id)}/messages`);
+        saved = history.some((item) => item.client_message_id === message.client_message_id);
+      } catch { /* keep the message visible until delivery can be checked */ }
+    }
+    if (!saved) {
+      message.deliveryError = true;
+      showToast(`发送状态未确认：${error.message}。可在消息旁重试。`);
+    }
+  } finally {
+    message.sending = false;
+    if (selected === message.conversation_id) {
+      try { await refresh(); } catch (error) { showToast(error.message); }
+    }
+  }
+}
+
+function sendMessage(event) {
   event.preventDefault();
   const field = $('#messageInput');
   const text = field.value.trim();
   if (!text) return;
-  const conversation = selected;
   const clientMessageId = crypto.randomUUID();
-  field.value = '';
   const optimistic = { id: clientMessageId, client_message_id: clientMessageId,
-    conversation_id: conversation, from: 'me', speaker: '你', text, created_at: new Date().toISOString() };
+    conversation_id: selected, from: 'me', speaker: '你', text, created_at: new Date().toISOString() };
+  field.value = '';
   pendingMessages.set(clientMessageId, optimistic);
   messages.push(optimistic);
   renderChat();
-  try {
-    await api(`/conversations/${encodeURIComponent(conversation)}/messages`, {
-      method: 'POST', body: JSON.stringify({ client_message_id: clientMessageId, body: text })
-    });
-  } catch (error) {
-    if (selected === conversation && !field.value) field.value = text;
-    showToast(error.message);
-  } finally {
-    pendingMessages.delete(clientMessageId);
-    if (selected === conversation) {
-      try { await refresh(); } catch (error) { showToast(error.message); }
-    }
-  }
+  void deliverMessage(optimistic);
 }
 
 function closeOverlays() {
