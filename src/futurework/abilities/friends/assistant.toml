@@ -10,7 +10,7 @@ status = "active"
 tools = ["delegate_task", "friend_create", "team_create", "team_directory", "calculator", "read", "glob", "grep", "skill_load", "skill_create", "plan_update", "plan_check", "schedule_create", "schedule_list"]
 
 [model]
-id = "default_fast"
+id = "deepseek_flash"
 
 [capabilities]
 "planning.general" = 1.0

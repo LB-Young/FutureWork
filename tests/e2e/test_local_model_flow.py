@@ -13,7 +13,7 @@ from futurework.integrations.model_gateway.adapters import openai_chat
 def test_assistant_chat_uses_local_ollama_without_cloud_key(tmp_path, monkeypatch):
     home = ensure_home(tmp_path / "home")
     assistant = home / "agents" / "assistant.toml"
-    assistant.write_text(assistant.read_text().replace('id = "default_fast"', 'id = "ollama_local"'))
+    assistant.write_text(assistant.read_text().replace('id = "deepseek_flash"', 'id = "ollama_local"'))
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     requests = []
 

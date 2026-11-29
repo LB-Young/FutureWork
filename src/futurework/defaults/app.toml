@@ -56,7 +56,7 @@ profile_weight = 0.25
 
 [model]
 provider = "registry"
-default_model = "default_fast"
+default_model = "deepseek_flash"
 available_models = ["default_fast"]
 timeout_seconds = 30
 max_retries = 2

@@ -10,6 +10,11 @@ import pytest
 
 def test_home_is_initialized_and_manual_config_survives(tmp_path):
     home = sample_home(tmp_path / "custom-home")
+    import tomllib
+    with (home / "app.toml").open("rb") as source:
+        assert tomllib.load(source)["model"]["default_model"] == "deepseek_flash"
+    with (home / "agents" / "assistant.toml").open("rb") as source:
+        assert tomllib.load(source)["model"]["id"] == "deepseek_flash"
     assert all((home / relative / "README.md").is_file() for relative in DIRECTORIES)
     assert "用户配置和运行数据" in (home / "README.md").read_text()
     assert (home / "agents" / "assistant.toml").is_file()

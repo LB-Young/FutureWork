@@ -48,7 +48,7 @@ def test_assistant_dispatch_and_agent_file_survive_restart(tmp_path, monkeypatch
     assert task["status"] == "completed"
     created = created_response.json()
     with (home / "agents" / f"{created['id']}.toml").open("rb") as source:
-        assert tomllib.load(source)["model"]["id"] == "default_fast"
+        assert tomllib.load(source)["model"]["id"] == "deepseek_flash"
     assert any(item["id"] == created["id"] for item in TestClient(create_app(home)).get("/api/v1/agents").json())
 
 
