@@ -49,6 +49,8 @@ def test_invalid_input_and_missing_grant_never_reach_handler(tmp_path, monkeypat
     audit = (home / "memory" / "agents" / "research" / "tool_calls.jsonl").read_text().splitlines()
     assert len(audit) == 2
     assert all(json.loads(line)["decision"] == "deny" for line in audit)
+    assert json.loads(audit[0])["arguments"] == {"file_path": 42}
+    assert json.loads(audit[0])["error_type"] == "ValueError"
 
 
 def test_retry_only_safe_transient_reads(tmp_path, monkeypatch):
@@ -66,7 +68,12 @@ def test_retry_only_safe_transient_reads(tmp_path, monkeypatch):
     assert result.success and result.attempts == 2 and result.content == "recovered"
     assert len(calls) == 2
     audit = json.loads((layer.store.directory(scope) / "tool_calls.jsonl").read_text().splitlines()[-1])
-    assert audit["attempts_detail"][0] == {"attempt": 1, "outcome": "ConnectError", "retry": True}
+    assert audit["attempts_detail"][0] == {"attempt": 1, "outcome": "ConnectError", "retry": True,
+                                           "error": "temporary", "raw_output": None,
+                                           "error_status": None, "error_response": None}
+    assert audit["arguments"] == {"file_path": "note.txt"}
+    assert audit["raw_output"]["content"] == "recovered"
+    assert audit["returned_output"] == "recovered"
 
     write_layer, scope, _ = _layer(tmp_path, "write", require_approval=False)
     write_calls = []
@@ -101,6 +108,25 @@ def test_non_transient_http_and_invalid_output_do_not_retry(tmp_path, monkeypatc
     monkeypatch.setattr(memory_layer.registry, "execute", malformed)
     result = asyncio.run(memory_layer.execute(ToolCall("m", "research", scope, "memory_search", {"query": "历史"})))
     assert not result.success and result.attempts == 1 and result.error_code == "invalid_output"
+    audit = json.loads((memory_layer.store.directory(scope) / "tool_calls.jsonl").read_text().splitlines()[-1])
+    assert audit["arguments"] == {"query": "历史"}
+    assert audit["raw_output"]["content"] == "not JSON"
+    assert audit["error_type"] == "OutputValidationError"
+
+
+def test_raw_tool_output_survives_model_visible_truncation(tmp_path, monkeypatch):
+    layer, scope, _ = _layer(tmp_path)
+    full_output = "x" * (layer.policy["max_output_chars"] + 200)
+
+    async def oversized(*args, **kwargs):
+        return ToolResult(full_output)
+
+    monkeypatch.setattr(layer.registry, "execute", oversized)
+    result = asyncio.run(layer.execute(ToolCall("long", "research", scope, "read", {"file_path": "x"})))
+    assert len(result.content) <= layer.policy["max_output_chars"]
+    audit = json.loads((layer.store.directory(scope) / "tool_calls.jsonl").read_text().splitlines()[-1])
+    assert audit["raw_output"]["content"] == full_output
+    assert audit["returned_output"] == result.content
 
 
 def test_http_rate_limit_retries_a_read_only_call(tmp_path, monkeypatch):

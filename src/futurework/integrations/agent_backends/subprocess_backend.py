@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from uuid import uuid4
 
-from .base import AgentRequest
+from .base import AgentBackendError, AgentBackendResult, AgentRequest
 from futurework.kinds import CODEX, OPENCLAW, CLAUDE_CODE, PROCESS
 
 
@@ -18,6 +18,15 @@ class SubprocessBackend:
     def __init__(self, kind: str, profile: dict):
         self.kind = kind
         self.profile = profile
+
+    def trace_input(self, request: AgentRequest) -> dict:
+        """Return the exact CLI prompt and bounded history used for this turn."""
+        history = request.history[-self.profile.get("history_messages", 20):]
+        prompt = (f"你是{request.name}。职责：{request.role}。仅依据以下当前会话材料完成请求。\n"
+                  + "\n".join(f"{item.get('speaker', item.get('from', '消息'))}: {item.get('text', '')}"
+                              for item in history)
+                  + f"\n当前请求：{request.prompt}")
+        return {"prompt": prompt, "history": history}
 
     def _binary(self) -> str:
         name = self.profile.get("executable", {CODEX: "codex", OPENCLAW: "openclaw",
@@ -46,13 +55,14 @@ class SubprocessBackend:
                 "turn_probed": False}
 
     async def run(self, request: AgentRequest) -> str:
+        return (await self.run_detailed(request)).text
+
+    async def run_detailed(self, request: AgentRequest) -> AgentBackendResult:
+        """Return a bounded answer and complete captured CLI output for diagnosis."""
         binary = self._binary()
-        history_limit = self.profile.get("history_messages", 20)
-        history = request.history[-history_limit:]
-        prompt = (f"你是{request.name}。职责：{request.role}。仅依据以下当前会话材料完成请求。\n"
-                  + "\n".join(f"{item.get('speaker', item.get('from', '消息'))}: {item.get('text', '')}"
-                              for item in history)
-                  + f"\n当前请求：{request.prompt}")
+        transport_input = self.trace_input(request)
+        history = transport_input["history"]
+        prompt = transport_input["prompt"]
         if len(prompt) > self.profile.get("max_input_chars", 40000):
             raise ValueError("external Agent input exceeds configured limit")
         timeout = self.profile.get("timeout_seconds", 120)
@@ -95,11 +105,17 @@ class SubprocessBackend:
                     process.communicate(payload if self.kind == PROCESS else None), timeout)
             except asyncio.TimeoutError as error:
                 process.kill()
-                await process.communicate()
-                raise RuntimeError(f"{self.kind} timed out") from error
+                partial_stdout, partial_stderr = await process.communicate()
+                raise AgentBackendError(f"{self.kind} timed out", {
+                    "stdout": partial_stdout.decode(errors="replace"),
+                    "stderr": partial_stderr.decode(errors="replace"),
+                    "exit_code": process.returncode}) from error
+            transport_output = {"stdout": stdout.decode(errors="replace"),
+                                "stderr": stderr.decode(errors="replace"),
+                                "exit_code": process.returncode}
             limit = self.profile.get("max_output_bytes", 1000000)
             if len(stdout) > limit or len(stderr) > limit:
-                raise RuntimeError(f"{self.kind} output exceeds configured limit")
+                raise AgentBackendError(f"{self.kind} output exceeds configured limit", transport_output)
             if process.returncode:
                 detail = stderr.decode(errors="replace")[-500:]
                 if self.kind == CLAUDE_CODE:
@@ -107,7 +123,7 @@ class SubprocessBackend:
                         detail = str(json.loads(stdout.decode()).get("result", detail))[:500]
                     except (ValueError, TypeError):
                         pass
-                raise RuntimeError(f"{self.kind} failed (exit {process.returncode}): {detail}")
+                raise AgentBackendError(f"{self.kind} failed (exit {process.returncode}): {detail}", transport_output)
             if self.kind == CODEX:
                 answer = result_file.read_text(encoding="utf-8") if result_file.exists() else ""
             else:
@@ -115,20 +131,21 @@ class SubprocessBackend:
                     raw = stdout.decode().strip()
                     result = json.loads(raw if self.kind in {OPENCLAW, CLAUDE_CODE} else raw.splitlines()[-1])
                 except (ValueError, IndexError) as error:
-                    raise RuntimeError(f"{self.kind} returned invalid JSON") from error
+                    raise AgentBackendError(f"{self.kind} returned invalid JSON", transport_output) from error
                 if self.kind == OPENCLAW:
                     if result.get("status") in {"error", "failed"}:
-                        raise RuntimeError("OpenClaw reported a failed Agent turn")
+                        raise AgentBackendError("OpenClaw reported a failed Agent turn", transport_output)
                     payloads = result.get("result", {}).get("payloads", result.get("payloads", []))
                     answer = "\n".join(part.get("text", "") for part in payloads if isinstance(part, dict))
                     if not answer:
                         answer = result.get("text", "")
                 elif self.kind == CLAUDE_CODE:
                     if result.get("is_error"):
-                        raise RuntimeError("Claude Code reported a failed Agent turn")
+                        raise AgentBackendError("Claude Code reported a failed Agent turn", transport_output)
                     answer = result.get("result", "")
                 else:
                     answer = result.get("text", "")
             if not isinstance(answer, str) or not answer.strip():
-                raise RuntimeError(f"{self.kind} returned no answer")
-            return answer.strip()[:self.profile.get("max_answer_chars", 50000)]
+                raise AgentBackendError(f"{self.kind} returned no answer", transport_output)
+            return AgentBackendResult(answer.strip()[:self.profile.get("max_answer_chars", 50000)],
+                                      {**transport_output, "answer": answer})

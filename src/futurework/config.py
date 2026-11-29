@@ -123,6 +123,9 @@ def load_config(home: Path) -> dict:
         context_defaults = tomllib.load(source)
     config["memory"] = _merge(context_defaults["memory"], raw["settings"]["context"].get("memory", {}))
     config["compaction"] = _merge(context_defaults["compaction"], raw["settings"]["context"].get("compaction", {}))
+    config["trace"] = _merge(context_defaults["trace"], raw["settings"]["context"].get("trace", {}))
+    if type(config["trace"].get("enabled")) is not bool:
+        raise ValueError("context.toml [trace] enabled must be a boolean")
     if type(config["memory"]["search_enabled"]) is not bool:
         raise ValueError("context.toml memory.search_enabled must be a boolean")
     if any(type(value) is not int or value <= 0

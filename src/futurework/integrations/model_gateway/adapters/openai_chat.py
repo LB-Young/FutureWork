@@ -5,7 +5,7 @@ import json
 import httpx
 
 from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall
-from futurework.integrations.model_gateway.adapters.base import ModelAdapter
+from futurework.integrations.model_gateway.adapters.base import ModelAdapter, ModelResponseError
 from futurework.integrations.model_gateway.credentials import api_key
 
 
@@ -34,13 +34,17 @@ class OpenAIChatAdapter(ModelAdapter):
                 url, headers=headers, json=body,
             )
             response.raise_for_status()
-            message = response.json()["choices"][0]["message"]
-        content = message.get("content") or ""
-        calls = [ToolCall(id=item["id"], name=item["function"]["name"],
-                          arguments=json.loads(item["function"].get("arguments") or "{}"))
-                 for item in message.get("tool_calls", [])]
+            try:
+                message = response.json()["choices"][0]["message"]
+                content = message.get("content") or ""
+                calls = [ToolCall(id=item["id"], name=item["function"]["name"],
+                                  arguments=json.loads(item["function"].get("arguments") or "{}"))
+                         for item in message.get("tool_calls", [])]
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+                raise ModelResponseError("模型返回了无效的 Chat Completion", response.text,
+                                         response.status_code) from error
         if not isinstance(content, str) or (not content.strip() and not calls):
-            raise RuntimeError("模型返回了空内容")
+            raise ModelResponseError("模型返回了空内容", response.text, response.status_code)
         return ModelResult(text=content.strip(), tool_calls=calls)
 
 

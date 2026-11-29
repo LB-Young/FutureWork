@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 import tomllib
 from contextlib import suppress
+from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from futurework.contexts.summarizer import ExperienceSummarizer
 from futurework.contexts.types import ScopeKey
@@ -170,11 +173,27 @@ class MemoryStore:
         base = re.sub(r"[^\w-]+", "-", topic, flags=re.UNICODE).strip("_-")[:self.settings["max_topic_slug_chars"]]
         return f"{base or 'topic'}-{hashlib.sha256(topic.encode()).hexdigest()[:8]}"
 
-    @staticmethod
-    def _append_jsonl(path: Path, payload: dict) -> None:
+    def record(self, scope: ScopeKey, category: str, payload: dict) -> None:
+        """Append one complete scoped diagnostic event with a stable event ID."""
+        if category not in {"model_calls", "external_calls", "tool_calls", "compactions"}:
+            raise ValueError("unknown diagnostic category")
+        self._append_jsonl(self.directory(scope) / f"{category}.jsonl", {
+            "schema_version": 2, "event_id": str(uuid4()),
+            "scope": f"{scope.kind}:{scope.id}",
+            "created_at": datetime.now(timezone.utc).isoformat(), **payload,
+        })
+
+    def _append_jsonl(self, path: Path, payload: dict) -> None:
+        """Append a full JSON record with private permissions and a per-process lock."""
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
+        line = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str) + "\n"
+        with self.lock:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                os.fchmod(handle.fileno(), 0o600)
+                handle.write(line)
+                handle.flush()
+                os.fsync(handle.fileno())
 
     @staticmethod
     def _append_once(path: Path, heading: str, marker: str, entry: str) -> None:

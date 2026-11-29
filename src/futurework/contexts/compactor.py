@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
 from typing import Any
+from uuid import uuid4
 
 from futurework.contexts.store import MemoryStore
 from futurework.contexts.types import ScopeKey
@@ -30,6 +31,7 @@ class ContextCompactor:
         self.policy = config["compaction"]
         self.models = config["models"]["models"]
         self.default_output_tokens = config["model"]["max_output_tokens"]
+        self.trace_enabled = config["trace"]["enabled"]
         self.gateway = gateway
         self.store = store
 
@@ -80,7 +82,8 @@ class ContextCompactor:
         metadata = {key: item[key] for key in ("role", "tool_calls", "tool_call_id", "source_id") if key in item}
         return json.dumps({**metadata, "content": content}, ensure_ascii=False, default=str)
 
-    async def compact(self, request: ModelRequest, scope: ScopeKey, actor_id: str) -> ModelRequest:
+    async def compact(self, request: ModelRequest, scope: ScopeKey, actor_id: str,
+                      run_id: str = "") -> ModelRequest:
         """Bound model calls; on summary failure keep a deterministic, traceable excerpt."""
         if not self.policy["enabled"]:
             if self.evaluate(request).remaining_tokens < 0:
@@ -110,33 +113,77 @@ class ContextCompactor:
                 source = source[:max(0, len(source) // 2)]
                 summary_request = ModelRequest(request.alias, [
                     {"role": "system", "content": prompt}, {"role": "user", "content": source}])
+            summary_call_id = str(uuid4())
+            if self.trace_enabled:
+                self.store.record(scope, "model_calls", {
+                    "type": "model_request", "phase": "compaction", "run_id": run_id,
+                    "model_call_id": summary_call_id, "actor_id": actor_id,
+                    "alias": request.alias, "request": {
+                        "messages": summary_request.messages, "tools": summary_request.tools},
+                })
             method = "model"
             try:
                 if self.evaluate(summary_request).remaining_tokens < 0:
                     raise ValueError("summary prompt exceeds model window")
                 result = await self.gateway.generate(summary_request)
+                if self.trace_enabled:
+                    self.store.record(scope, "model_calls", {
+                        "type": "model_response", "phase": "compaction", "run_id": run_id,
+                        "model_call_id": summary_call_id, "actor_id": actor_id,
+                        "alias": request.alias, "response": {
+                            "text": result.text, "tool_calls": [asdict(call) for call in result.tool_calls]},
+                    })
                 summary = result.text.strip()[:self.policy["max_summary_chars"]]
                 if not summary or self._tokens(summary) >= self._tokens(rendered):
                     raise ValueError("summary did not reduce context")
-            except Exception:
+            except asyncio.CancelledError:
+                if self.trace_enabled:
+                    self.store.record(scope, "model_calls", {
+                        "type": "model_error", "phase": "compaction", "run_id": run_id,
+                        "model_call_id": summary_call_id, "actor_id": actor_id,
+                        "alias": request.alias, "error_type": "CancelledError",
+                        "error": "summary call cancelled",
+                    })
+                raise
+            except Exception as error:
+                if self.trace_enabled:
+                    provider_response = getattr(error, "response", None)
+                    self.store.record(scope, "model_calls", {
+                        "type": "model_error", "phase": "compaction", "run_id": run_id,
+                        "model_call_id": summary_call_id, "actor_id": actor_id,
+                        "alias": request.alias, "error_type": type(error).__name__,
+                        "error": str(error),
+                        "provider_status": getattr(provider_response, "status_code", getattr(error, "status_code", None)),
+                        "provider_response": getattr(provider_response, "text", getattr(error, "response_text", None)),
+                    })
                 method = "excerpt"
                 summary = source[:self.policy["max_summary_chars"]]
+            source_ids = [str(item.get("message_id") or item.get("source_id") or uuid4()) for item in selected]
+            start_id = selected[0].get("source_start_message_id") or source_ids[0]
+            end_id = selected[-1].get("source_end_message_id") or source_ids[-1]
+            summary_id = str(uuid4())
             replacement = {"role": "assistant", "content": "【较早会话摘要】\n" + summary}
+            replacement.update(message_id=summary_id, source_start_message_id=start_id,
+                               source_end_message_id=end_id)
             updated = [messages[0], replacement, *messages[end:]]
             while summary and self.evaluate(ModelRequest(request.alias, updated, request.tools)).remaining_tokens < 0:
                 summary = summary[:len(summary) // 2]
                 replacement["content"] = "【较早会话摘要】\n" + summary
             if self._tokens(updated) >= self._tokens(messages):
                 break
-            self.store._append_jsonl(self.store.directory(scope) / "compactions.jsonl", {
-                "schema_version": 1, "type": "context_compaction",
-                "scope": f"{scope.kind}:{scope.id}", "actor_id": actor_id,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "source_ids": [str(item.get("source_id", "")) for item in selected],
-                "source_sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
-                "source_count": len(selected), "summary": summary, "method": method,
-                "input_tokens_before": self._tokens(messages), "input_tokens_after": self._tokens(updated),
-            })
+            if self.trace_enabled:
+                self.store.record(scope, "compactions", {
+                    "type": "context_compaction", "run_id": run_id, "actor_id": actor_id,
+                    "alias": request.alias, "summary_message_id": summary_id,
+                    "source_start_message_id": start_id, "source_end_message_id": end_id,
+                    "source_ids": source_ids,
+                    "source_sha256": hashlib.sha256(json.dumps(selected, ensure_ascii=False,
+                        sort_keys=True, default=str).encode("utf-8")).hexdigest(),
+                    "source_count": len(selected), "source_messages": selected,
+                    "summary_request_message": source, "summary": summary, "method": method,
+                    "messages_before": messages, "messages_after": updated,
+                    "input_tokens_before": self._tokens(messages), "input_tokens_after": self._tokens(updated),
+                })
             messages = updated
         result = ModelRequest(request.alias, messages, request.tools)
         if self.evaluate(result).remaining_tokens < 0:

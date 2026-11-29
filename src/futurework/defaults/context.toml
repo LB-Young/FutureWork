@@ -34,3 +34,7 @@ max_summary_chars = 6000
 max_inline_message_chars = 5000
 preserve_head_chars = 3000
 preserve_tail_chars = 1000
+
+[trace]
+# Store full model/tool inputs and outputs under the matching private memory scope.
+enabled = true

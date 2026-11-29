@@ -5,6 +5,7 @@ import asyncio
 import json
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from futurework.adapters.api.app import create_app as create_api_app
@@ -14,6 +15,8 @@ from futurework.home import ensure_home
 from futurework.integrations.agent_backends.base import AgentRequest
 from futurework.integrations.agent_backends.subprocess_backend import SubprocessBackend
 from futurework.runtime.agent_executor import AgentRuntime
+from futurework.runtime.errors import UncertainOutcomeError
+from futurework.contexts.types import ScopeKey
 from futurework.services.delegation_service import DelegationService
 from futurework.services.message_service import MessageService
 
@@ -71,6 +74,32 @@ def test_delegated_external_friend_keeps_xiaowei_task_in_chat(tmp_path):
     assert "总任务：分析这个项目" in messages[0]["text"]
     assert messages[1]["text"].startswith("agent:")
     assert all(item["task_id"] == result["task_id"] for item in messages)
+    trace_path = app.state.home / "memory" / "agents" / "external" / "external_calls.jsonl"
+    trace = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+    assert [item["type"] for item in trace] == ["external_request", "external_response"]
+    assert trace[0]["request"]["prompt"] == messages[0]["text"]
+    assert "当前请求：" in trace[0]["transport_input"]["prompt"]
+    assert messages[0]["text"] in trace[0]["transport_input"]["prompt"]
+    assert trace[1]["response"] == messages[1]["text"]
+    assert trace[0]["run_id"] == trace[1]["run_id"]
+
+
+def test_failed_external_friend_keeps_process_output(tmp_path):
+    home = configured_home(tmp_path)
+    (home / "workspace" / "agent.py").write_text(
+        '"""Emit a failed external Agent turn for trace verification."""\n'
+        'import sys\nprint("partial stdout")\nprint("failure detail", file=sys.stderr)\nsys.exit(3)\n',
+        encoding="utf-8")
+    app = create_web_app(home)
+    runtime = AgentRuntime(app.state.config, memory_store=app.state.memory_store)
+    with pytest.raises(UncertainOutcomeError):
+        asyncio.run(runtime.respond(app.state.database.agent("external"),
+                                    [{"from": "me", "text": "请处理"}], ScopeKey("agent", "external")))
+    path = home / "memory" / "agents" / "external" / "external_calls.jsonl"
+    trace = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [event["type"] for event in trace] == ["external_request", "external_error"]
+    assert "partial stdout" in trace[1]["transport_output"]["stdout"]
+    assert "failure detail" in trace[1]["transport_output"]["stderr"]
 
 
 def test_headless_api_requires_key_and_uses_same_runtime(tmp_path, monkeypatch):

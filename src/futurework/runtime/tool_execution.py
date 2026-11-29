@@ -6,8 +6,7 @@ import asyncio
 import errno
 import hashlib
 import json
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
 from time import perf_counter
 from typing import Any
 
@@ -49,13 +48,15 @@ class ToolExecutionLayer:
     """Own all model-originated tool execution decisions for one Agent run."""
 
     def __init__(self, registry: ToolRegistry, config: dict, store: MemoryStore,
-                 approval_store=None, require_approval: bool = True) -> None:
+                 approval_store=None, require_approval: bool = True,
+                 run_id: str = "") -> None:
         self.registry = registry
         self.config = config
         self.store = store
         self.approval_store = approval_store
         self.require_approval = require_approval
         self.policy = config["tool_execution"]
+        self.run_id = run_id
 
     def _validate_input(self, call: ToolCall) -> None:
         """Validate the exact schema advertised to the model before any side effect."""
@@ -121,21 +122,26 @@ class ToolExecutionLayer:
         return False
 
     def _audit(self, call: ToolCall, decision: str, result: ToolResult, duration_ms: int,
-               attempts_detail: list[dict] | None = None) -> None:
-        """Append a scoped record without copying potentially sensitive arguments."""
+               attempts_detail: list[dict] | None = None, raw_output: Any = None,
+               error: Exception | None = None) -> None:
+        """Append exact input, handler output, model-visible output, and all failures."""
         scope = self.registry.scope
-        if scope is None:
+        if scope is None or not self.config["trace"]["enabled"]:
             return
         arguments_hash = hashlib.sha256(json.dumps(call.arguments, ensure_ascii=False,
                                                    sort_keys=True, default=str).encode()).hexdigest()
-        self.store._append_jsonl(self.store.directory(scope) / "tool_calls.jsonl", {
-            "schema_version": 1, "type": "tool_call", "scope": f"{scope.kind}:{scope.id}",
+        self.store.record(scope, "tool_calls", {
+            "type": "tool_call", "run_id": self.run_id,
             "actor_id": call.agent_id, "call_id": call.id, "tool": call.name,
+            "arguments": call.arguments,
             "arguments_sha256": arguments_hash, "decision": decision, "success": result.success,
+            "raw_output": asdict(raw_output) if isinstance(raw_output, ToolResult) else raw_output,
+            "returned_output": result.content,
+            "error_type": type(error).__name__ if error else None,
+            "error": str(error) if error else None,
             "error_code": result.error_code, "attempts": result.attempts,
             "attempts_detail": attempts_detail or [],
             "approval_id": result.approval_id, "duration_ms": duration_ms,
-            "created_at": datetime.now(timezone.utc).isoformat(),
         })
 
     async def execute(self, call: ToolCall) -> ToolResult:
@@ -146,7 +152,7 @@ class ToolExecutionLayer:
             self._validate_input(call)
         except (ValueError, TypeError, PermissionError, KeyError) as error:
             result = ToolResult(f"tool call denied: {type(error).__name__}", False, "invalid_input" if not isinstance(error, PermissionError) else "denied")
-            self._audit(call, "deny", result, int((perf_counter() - started) * 1000))
+            self._audit(call, "deny", result, int((perf_counter() - started) * 1000), error=error)
             return result
         if (self.require_approval or call.name in {"friend_create", "team_create"}) and call.name in self.policy["require_approval_for"]:
             if self.approval_store is None:
@@ -158,6 +164,8 @@ class ToolExecutionLayer:
                 approved = await self.approval_store.wait(approval_id)
             except asyncio.CancelledError:
                 self.approval_store.cancel(approval_id)
+                self._audit(call, "cancelled", ToolResult("approval wait cancelled", False, "cancelled", approval_id=approval_id),
+                            int((perf_counter() - started) * 1000))
                 raise
             if not approved:
                 result = ToolResult("tool call approval rejected or expired", False, "approval_denied", approval_id=approval_id)
@@ -171,6 +179,7 @@ class ToolExecutionLayer:
         attempts_detail = []
         while attempts < self.policy["max_attempts"]:
             attempts += 1
+            output = None
             try:
                 output = await asyncio.wait_for(
                     self.registry.execute(call.name, call.arguments, raise_errors=True),
@@ -180,18 +189,30 @@ class ToolExecutionLayer:
                 result = ToolResult(result.content, result.success, result.error_code,
                                     attempts, approval_id)
                 attempts_detail.append({"attempt": attempts, "outcome": "success" if result.success else "handler_failure",
-                                        "retry": False})
-                self._audit(call, "allow", result, int((perf_counter() - started) * 1000), attempts_detail)
+                                        "retry": False, "raw_output": asdict(output),
+                                        "returned_output": result.content})
+                self._audit(call, "allow", result, int((perf_counter() - started) * 1000),
+                            attempts_detail, raw_output=output)
                 return result
+            except asyncio.CancelledError:
+                self._audit(call, "cancelled", ToolResult("tool call cancelled", False, "cancelled", attempts, approval_id),
+                            int((perf_counter() - started) * 1000), attempts_detail, raw_output=output)
+                raise
             except Exception as error:
                 retry = attempts < self.policy["max_attempts"] and self._retryable(call, error)
-                attempts_detail.append({"attempt": attempts, "outcome": type(error).__name__, "retry": retry})
+                provider_response = getattr(error, "response", None)
+                attempts_detail.append({"attempt": attempts, "outcome": type(error).__name__,
+                                        "retry": retry, "error": str(error),
+                                        "raw_output": asdict(output) if isinstance(output, ToolResult) else output,
+                                        "error_status": getattr(provider_response, "status_code", None),
+                                        "error_response": getattr(provider_response, "text", None)})
                 if not retry:
                     result = ToolResult(f"tool failed: {type(error).__name__}", False,
                                         "transient_exhausted" if self._retryable(call, error) else
                                         "invalid_output" if isinstance(error, OutputValidationError) else "execution_error",
                                         attempts, approval_id)
-                    self._audit(call, "allow", result, int((perf_counter() - started) * 1000), attempts_detail)
+                    self._audit(call, "allow", result, int((perf_counter() - started) * 1000),
+                                attempts_detail, raw_output=output, error=error)
                     return result
                 delay = min(self.policy["max_backoff_seconds"],
                             self.policy["base_backoff_seconds"] * 2 ** (attempts - 1))

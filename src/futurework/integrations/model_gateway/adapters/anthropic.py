@@ -5,7 +5,7 @@ import json
 import httpx
 
 from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall
-from futurework.integrations.model_gateway.adapters.base import ModelAdapter
+from futurework.integrations.model_gateway.adapters.base import ModelAdapter, ModelResponseError
 from futurework.integrations.model_gateway.credentials import api_key
 
 
@@ -63,12 +63,16 @@ class AnthropicAdapter(ModelAdapter):
                 json=body,
             )
             response.raise_for_status()
-            blocks = response.json()["content"]
-        answer = "\n".join(block["text"] for block in blocks if block.get("type") == "text")
-        calls = [ToolCall(id=block["id"], name=block["name"], arguments=block["input"])
-                 for block in blocks if block.get("type") == "tool_use"]
+            try:
+                blocks = response.json()["content"]
+                answer = "\n".join(block["text"] for block in blocks if block.get("type") == "text")
+                calls = [ToolCall(id=block["id"], name=block["name"], arguments=block["input"])
+                         for block in blocks if block.get("type") == "tool_use"]
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+                raise ModelResponseError("模型返回了无效的 Messages 响应", response.text,
+                                         response.status_code) from error
         if not answer.strip() and not calls:
-            raise RuntimeError("模型返回了空内容")
+            raise ModelResponseError("模型返回了空内容", response.text, response.status_code)
         return ModelResult(text=answer.strip(), tool_calls=calls)
 
 

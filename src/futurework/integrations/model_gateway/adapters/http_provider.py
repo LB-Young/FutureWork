@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall
-from futurework.integrations.model_gateway.adapters.base import ModelAdapter
+from futurework.integrations.model_gateway.adapters.base import ModelAdapter, ModelResponseError
 from futurework.integrations.model_gateway.credentials import _local_env, api_key
 
 
@@ -135,7 +135,11 @@ class HttpProviderAdapter(ModelAdapter):
         async with httpx.AsyncClient(timeout=model.get("timeout_seconds", options["timeout_seconds"])) as client:
             response = await client.post(_endpoint(provider), headers=headers, json=payload)
             response.raise_for_status()
-            return _parse(response.json())
+            try:
+                return _parse(response.json())
+            except (ValueError, TypeError, KeyError, IndexError, RuntimeError) as error:
+                raise ModelResponseError("HTTP 模型代理返回了无效响应", response.text,
+                                         response.status_code) from error
 
 
 async def generate(request: ModelRequest, provider: dict, model: dict, options: dict) -> ModelResult:

@@ -53,6 +53,16 @@ def test_compacts_old_history_and_preserves_recent_and_raw_records(tmp_path):
     assert len(result.messages) < len(messages)
     record = json.loads((store.directory(scope) / "compactions.jsonl").read_text(encoding="utf-8"))
     assert record["source_ids"] == ["m0", "m1", "m2", "m3"]
+    assert record["source_start_message_id"] == "m0"
+    assert record["source_end_message_id"] == "m3"
+    assert record["source_messages"][0]["content"] == messages[1]["content"]
+    assert record["messages_before"][1]["content"] == messages[1]["content"]
+    assert record["messages_after"][1]["content"] == result.messages[1]["content"]
+    model_events = [json.loads(line) for line in
+                    (store.directory(scope) / "model_calls.jsonl").read_text().splitlines()]
+    assert [event["type"] for event in model_events] == ["model_request", "model_response"]
+    assert model_events[0]["request"]["messages"][1]["content"]
+    assert model_events[1]["response"]["text"]
     assert record["scope"] == "agent:research"
     assert raw.read_text(encoding="utf-8") == '{"id":"original","text":"source"}\n'
     assert not (store.directory(ScopeKey("assistant", "assistant")) / "compactions.jsonl").exists()
@@ -82,6 +92,10 @@ def test_provider_failure_uses_bounded_excerpt(tmp_path):
     record = json.loads((store.directory(ScopeKey("group", "launch")) / "compactions.jsonl").read_text())
     assert record["method"] == "excerpt"
     assert record["actor_id"] == "research"
+    model_events = [json.loads(line) for line in
+                    (store.directory(ScopeKey("group", "launch")) / "model_calls.jsonl").read_text().splitlines()]
+    assert [event["type"] for event in model_events] == ["model_request", "model_error"]
+    assert model_events[1]["error"] == "provider unavailable"
 
 
 def test_each_alias_uses_its_own_window_and_output_reserve(tmp_path):

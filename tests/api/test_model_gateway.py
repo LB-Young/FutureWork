@@ -4,11 +4,13 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from futurework.config import load_config
 from futurework.home import ensure_home
 from futurework.model import respond
 from futurework.integrations.model_gateway.adapters import openai_chat
+from futurework.integrations.model_gateway.adapters.base import ModelResponseError
 from futurework.integrations.model_gateway.gateway import ModelGateway
 from futurework.integrations.model_gateway.types import ModelRequest, ModelResult
 
@@ -68,3 +70,21 @@ def test_gateway_reuses_an_adapter_for_the_same_model_alias(tmp_path):
     assert asyncio.run(gateway.generate(request)).text == "default_fast"
     assert asyncio.run(gateway.generate(request)).text == "default_fast"
     assert len(instances) == 1
+
+
+def test_malformed_provider_output_is_kept_in_scoped_trace(tmp_path, monkeypatch):
+    home = ensure_home(tmp_path / "home")
+    config = load_config(home)
+    original = httpx.AsyncClient
+    monkeypatch.setattr(openai_chat.httpx, "AsyncClient", lambda **kwargs: original(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, text='{"unexpected":"bad"}')),
+        **kwargs))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only-key")
+    agent = {"id": "image", "name": "小T", "role": "图片", "model": "default_fast", "tools": []}
+    with pytest.raises(ModelResponseError):
+        asyncio.run(respond(agent, [{"from": "me", "text": "请描述"}], config))
+    path = home / "memory" / "agents" / "image" / "model_calls.jsonl"
+    trace = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert trace[-1]["type"] == "model_error"
+    assert trace[-1]["provider_status"] == 200
+    assert trace[-1]["provider_response"] == '{"unexpected":"bad"}'

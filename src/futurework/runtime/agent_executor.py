@@ -1,7 +1,9 @@
 """Execute one Agent model and approved tool loop under fixed run inputs."""
 
+import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from uuid import uuid4
 
 from futurework.extension_system.skill_loader import load_skills
 from futurework.contexts.store import MemoryStore
@@ -80,18 +82,56 @@ class AgentRuntime:
 
     async def run_with_result(self, run: AgentRun) -> AgentResponse:
         """Run one Agent loop with bounded model recovery and tool feedback."""
+        run_id = str(uuid4())
+        trace = self.config["trace"]["enabled"]
+        task_id = next((item.get("task_id") for item in reversed(run.history)
+                        if item.get("task_id")), None)
         backend = self.backends.for_agent(run.agent_id)
         if backend is not None:
             latest_user = next((item for item in reversed(run.history)
                                 if item.get("from") in {"me", "delegate"}), None)
+            external_request = AgentRequest(
+                agent_id=run.agent_id, name=run.name, role=run.role,
+                scope_type=run.scope.kind, scope_id=run.scope.id,
+                prompt=latest_user["text"] if latest_user else (run.history[-1]["text"] if run.history else ""),
+                history=run.history)
+            call_id = str(uuid4())
+            if trace:
+                self.memory_store.record(run.scope, "external_calls", {
+                    "type": "external_request", "run_id": run_id, "task_id": task_id,
+                    "call_id": call_id, "actor_id": run.agent_id,
+                    "backend_kind": self.config["agent_execution"].get(run.agent_id, {}).get("kind"),
+                    "request": asdict(external_request),
+                    "transport_input": backend.trace_input(external_request),
+                })
             try:
-                answer = await backend.run(AgentRequest(
-                    agent_id=run.agent_id, name=run.name, role=run.role,
-                    scope_type=run.scope.kind, scope_id=run.scope.id,
-                    prompt=latest_user["text"] if latest_user else (run.history[-1]["text"] if run.history else ""),
-                    history=run.history))
+                external_result = await backend.run_detailed(external_request)
+                answer = external_result.text
+            except asyncio.CancelledError:
+                if trace:
+                    self.memory_store.record(run.scope, "external_calls", {
+                        "type": "external_error", "run_id": run_id, "task_id": task_id,
+                        "call_id": call_id, "actor_id": run.agent_id,
+                        "error_type": "CancelledError", "error": "external call cancelled",
+                    })
+                raise
             except Exception as error:
+                if trace:
+                    self.memory_store.record(run.scope, "external_calls", {
+                        "type": "external_error", "run_id": run_id, "task_id": task_id,
+                        "call_id": call_id, "actor_id": run.agent_id,
+                        "error_type": type(error).__name__, "error": str(error),
+                        "transport_output": getattr(error, "transport_output", None),
+                        "http_response": (getattr(error.response, "text", None)
+                                          if getattr(error, "response", None) is not None else None),
+                    })
                 raise UncertainOutcomeError(f"external Agent outcome is unknown: {type(error).__name__}") from error
+            if trace:
+                self.memory_store.record(run.scope, "external_calls", {
+                    "type": "external_response", "run_id": run_id, "task_id": task_id,
+                    "call_id": call_id, "actor_id": run.agent_id, "response": answer,
+                    "transport_output": external_result.transport_output,
+                })
             return AgentResponse(answer)
         settings = self.config["model"]
         if settings["provider"] == "mock":
@@ -130,9 +170,9 @@ class AgentRuntime:
         mcp_servers = self.config["agent_extensions"].get(run.agent_id, {}).get("mcp", [])
         if mcp_servers and "mcp_list" in run.tools:
             system += "\n已授权的 MCP 服务 ID：" + "、".join(mcp_servers) + "。先用 mcp_list 查看工具说明，再调用 mcp_call。"
-        messages = [{"role": "system", "content": system}]
+        messages = [{"role": "system", "content": system, "message_id": str(uuid4())}]
         messages.extend({"role": "user" if item["from"] in {"me", "delegate"} else "assistant",
-                         "source_id": str(item.get("id", "")),
+                         "source_id": str(item.get("id", "")), "message_id": str(item.get("id") or uuid4()),
                          "content": f"{item.get('speaker', run.name)}：{item['text']}" if item["from"] != "me" else item["text"]}
                         for item in run.history)
         grants = run.tools
@@ -151,18 +191,72 @@ class AgentRuntime:
                                      agent_service=self.agent_service, group_service=self.group_service)
         tool_executor = ToolExecutionLayer(tools_for_run, self.config, self.memory_store,
                                            approval_store=self.approval_store,
-                                           require_approval=run.require_tool_approval)
+                                           require_approval=run.require_tool_approval, run_id=run_id)
         tools = tools_for_run.schemas() if self.model_gateway.supports_tools(run.model_alias) else []
         delegated_task_id = None
         tool_used = False
         for _ in range(self.config["tool_runtime"]["max_rounds"] + 1):
-            compacted = await self.compactor.compact(ModelRequest(run.model_alias, messages, tools), run.scope, run.agent_id)
-            messages = compacted.messages
-            provider_messages = [{key: value for key, value in item.items() if key != "source_id"} for item in messages]
-            request = ModelRequest(alias=run.model_alias, messages=provider_messages, tools=tools)
             try:
-                result = await retry_operation(lambda: self.model_gateway.generate(request),
-                                               self.config["retry"]["agent_retry"])
+                compacted = await self.compactor.compact(ModelRequest(run.model_alias, messages, tools),
+                                                         run.scope, run.agent_id, run_id)
+            except Exception as error:
+                if trace:
+                    self.memory_store.record(run.scope, "model_calls", {
+                        "type": "model_preparation_error", "run_id": run_id,
+                        "task_id": task_id, "actor_id": run.agent_id,
+                        "alias": run.model_alias, "request": {
+                            "messages": messages, "tools": tools},
+                        "error_type": type(error).__name__, "error": str(error),
+                    })
+                raise
+            messages = compacted.messages
+            provider_messages = [{key: value for key, value in item.items()
+                                  if key in {"role", "content", "tool_calls", "tool_call_id", "name"}}
+                                 for item in messages]
+            request = ModelRequest(alias=run.model_alias, messages=provider_messages, tools=tools)
+            async def generate_traced():
+                model_call_id = str(uuid4())
+                if trace:
+                    self.memory_store.record(run.scope, "model_calls", {
+                        "type": "model_request", "phase": "agent", "run_id": run_id,
+                        "task_id": task_id, "model_call_id": model_call_id,
+                        "actor_id": run.agent_id, "alias": run.model_alias,
+                        "message_ids": [item.get("message_id") for item in messages],
+                        "request": {"messages": request.messages, "tools": request.tools},
+                    })
+                try:
+                    result = await self.model_gateway.generate(request)
+                except asyncio.CancelledError:
+                    if trace:
+                        self.memory_store.record(run.scope, "model_calls", {
+                            "type": "model_error", "phase": "agent", "run_id": run_id,
+                            "task_id": task_id, "model_call_id": model_call_id,
+                            "actor_id": run.agent_id, "alias": run.model_alias,
+                            "error_type": "CancelledError", "error": "model call cancelled",
+                        })
+                    raise
+                except Exception as error:
+                    if trace:
+                        provider_response = getattr(error, "response", None)
+                        self.memory_store.record(run.scope, "model_calls", {
+                            "type": "model_error", "phase": "agent", "run_id": run_id,
+                            "task_id": task_id, "model_call_id": model_call_id,
+                            "actor_id": run.agent_id, "alias": run.model_alias,
+                            "error_type": type(error).__name__, "error": str(error),
+                            "provider_status": getattr(provider_response, "status_code", getattr(error, "status_code", None)),
+                            "provider_response": getattr(provider_response, "text", getattr(error, "response_text", None)),
+                        })
+                    raise
+                if trace:
+                    self.memory_store.record(run.scope, "model_calls", {
+                        "type": "model_response", "phase": "agent", "run_id": run_id,
+                        "task_id": task_id, "model_call_id": model_call_id,
+                        "actor_id": run.agent_id, "alias": run.model_alias,
+                        "response": asdict(result),
+                    })
+                return result
+            try:
+                result = await retry_operation(generate_traced, self.config["retry"]["agent_retry"])
             except Exception as error:
                 if tool_used:
                     raise UncertainOutcomeError("Agent failed after tool activity; automatic replay is unsafe") from error
@@ -172,6 +266,7 @@ class AgentRuntime:
             if not tools or len(result.tool_calls) > self.config["tool_runtime"]["max_calls_per_round"]:
                 raise RuntimeError("模型工具调用超出权限或限额")
             messages.append({"role": "assistant", "content": result.text,
+                             "message_id": str(uuid4()),
                              "tool_calls": [{"id": call.id, "type": "function", "function": {"name": call.name,
                                              "arguments": json.dumps(call.arguments)}} for call in result.tool_calls]})
             for call in result.tool_calls:
@@ -181,10 +276,13 @@ class AgentRuntime:
                 if call.name == "delegate_task" and output.success:
                     try:
                         delegated_task_id = json.loads(output.content).get("task_id")
+                        if delegated_task_id:
+                            task_id = delegated_task_id
                     except (ValueError, TypeError):
                         pass
                 content = output.content if output.success else (
                     f"[tool-error code={output.error_code} attempts={output.attempts}] {output.content}. "
                     "Choose another safe approach or explain the failure to the user.")
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": content,
+                                 "message_id": str(uuid4())})
         raise RuntimeError("模型工具调用超过最大轮数")

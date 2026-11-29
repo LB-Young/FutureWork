@@ -187,7 +187,7 @@ class Database:
     def messages(self, conversation_id: str, limit: int) -> list[dict]:
         with self.transaction() as connection:
             rows = connection.execute(
-                "SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                "SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?",
                 (conversation_id, limit),
             ).fetchall()
             return [self.message_dict(connection, row) for row in reversed(rows)]
@@ -210,7 +210,7 @@ class Database:
             result = []
             for item in items:
                 latest = connection.execute(
-                    "SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (item["id"],)
+                    "SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1", (item["id"],)
                 ).fetchone()
                 pending = connection.execute(
                     "SELECT COUNT(*) FROM approvals WHERE conversation_id=? AND status='pending' AND expires_at>?",

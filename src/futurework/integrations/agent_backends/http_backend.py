@@ -1,9 +1,10 @@
 """Call a configured HTTP Agent endpoint using the FutureWork Agent v1 envelope."""
 
-import httpx
 import os
 
-from .base import AgentRequest
+import httpx
+
+from .base import AgentBackendError, AgentBackendResult, AgentRequest
 
 
 class HttpBackend:
@@ -24,23 +25,38 @@ class HttpBackend:
             raise RuntimeError(f"external Agent credential is missing: {key_name}")
         return {"Authorization": f"Bearer {secret}"}
 
+    def trace_input(self, request: AgentRequest) -> dict:
+        """Return the exact Agent v1 JSON body, excluding authorization headers."""
+        return {"protocol": "futurework-agent-v1", "agent_id": request.agent_id,
+                "scope": {"type": request.scope_type, "id": request.scope_id},
+                "message": request.prompt,
+                "history": list(request.history[-self.profile.get("history_messages", 20):])}
+
     async def health(self) -> dict:
         async with httpx.AsyncClient(timeout=self.profile.get("health_timeout_seconds", 10)) as client:
             response = await client.get(self.endpoint.rstrip("/") + "/health", headers=self._headers())
             return {"ok": response.is_success, "status": response.status_code}
 
     async def run(self, request: AgentRequest) -> str:
-        payload = {"protocol": "futurework-agent-v1", "agent_id": request.agent_id,
-                   "scope": {"type": request.scope_type, "id": request.scope_id},
-                   "message": request.prompt,
-                   "history": list(request.history[-self.profile.get("history_messages", 20):])}
+        return (await self.run_detailed(request)).text
+
+    async def run_detailed(self, request: AgentRequest) -> AgentBackendResult:
+        """Return the display answer plus the untrimmed HTTP response body."""
+        payload = self.trace_input(request)
         async with httpx.AsyncClient(timeout=self.profile.get("timeout_seconds", 120),
                                      follow_redirects=False) as client:
             response = await client.post(self.endpoint, json=payload, headers=self._headers())
             response.raise_for_status()
             if len(response.content) > self.profile.get("max_output_bytes", 1000000):
-                raise RuntimeError("external Agent output exceeds configured limit")
-            answer = response.json().get("text")
+                raise AgentBackendError("external Agent output exceeds configured limit",
+                                        {"status_code": response.status_code, "body": response.text})
+            try:
+                answer = response.json().get("text")
+            except (ValueError, AttributeError) as error:
+                raise AgentBackendError("external Agent returned invalid JSON",
+                                        {"status_code": response.status_code, "body": response.text}) from error
             if not isinstance(answer, str) or not answer.strip():
-                raise RuntimeError("external Agent returned no answer")
-            return answer.strip()[:self.profile.get("max_answer_chars", 50000)]
+                raise AgentBackendError("external Agent returned no answer",
+                                        {"status_code": response.status_code, "body": response.text})
+            return AgentBackendResult(answer.strip()[:self.profile.get("max_answer_chars", 50000)],
+                                      {"status_code": response.status_code, "body": response.text})

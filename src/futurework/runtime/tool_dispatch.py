@@ -205,7 +205,6 @@ class ToolRegistry:
         args = dict(request.arguments)
         if name == "read" and request.name == "read":
             args["path"] = args.get("file_path")
-        limit = self.config["tool_runtime"]["max_result_chars"]
         try:
             if name == "calculator":
                 content = calculator_handler.run(args, self.config)
@@ -219,7 +218,10 @@ class ToolRegistry:
                 content = skill_create_handler.run(args, self.config)
             else:
                 return ToolResult("tool requires asynchronous dispatch", False)
-            return ToolResult(content[:limit] or "(no result)")
+            # The execution layer needs the raw handler result for its private trace.
+            # Legacy direct callers still receive the configured display limit.
+            limit = self.config["tool_runtime"]["max_result_chars"]
+            return ToolResult((content if raise_errors else content[:limit]) or "(no result)")
         except (OSError, ValueError, TypeError, KeyError, PermissionError, SyntaxError,
                 ZeroDivisionError, OverflowError, re.error) as error:
             if raise_errors:
