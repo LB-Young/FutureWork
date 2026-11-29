@@ -62,6 +62,9 @@ def test_delegation_ack_is_saved_before_friend_finishes(tmp_path):
 
     class SlowFriend:
         async def respond(self, agent, history, scope):
+            assert history[-1]["from"] == "delegate"
+            assert history[-1]["speaker"] == "小未"
+            assert "总任务：分析项目" in history[-1]["text"]
             started.set()
             await release.wait()
             return "项目分析已完成"
@@ -75,7 +78,11 @@ def test_delegation_ack_is_saved_before_friend_finishes(tmp_path):
         ack = messages[-1]
         assert ack["speaker"] == "小未"
         assert "知知" in ack["text"] and "后台执行" in ack["text"]
-        assert database.messages("research", 10) == []
+        assignment = database.messages("research", 10)
+        assert len(assignment) == 1
+        assert assignment[0]["speaker"] == "小未"
+        assert assignment[0]["from"] == "delegate"
+        assert assignment[0]["task_id"] == ack["task_id"]
         assert database.inbox(app.state.config, "recent") is not None
         release.set()
         outcome = json.loads(await pending)
@@ -105,7 +112,9 @@ def test_delegation_ack_is_saved_before_group_finishes(tmp_path):
         await asyncio.wait_for(started.wait(), 1)
         ack = database.messages("assistant", 10)[-1]
         assert group["name"] in ack["text"] and "后台执行" in ack["text"]
-        assert database.messages(group["id"], 10)[-1]["task_id"] == ack["task_id"]
+        assignment = database.messages(group["id"], 10)[-1]
+        assert assignment["task_id"] == ack["task_id"]
+        assert assignment["speaker"] == "小未" and assignment["from"] == "delegate"
         release.set()
         assert json.loads(await pending)["status"] == "completed"
 

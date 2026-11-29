@@ -320,7 +320,7 @@ id = "ollama_local"
 "research.web" = 0.9
 ```
 
-用户在小未的聊天区发消息后，小未先进入与其他好友相同的 Agent loop。需要委派时，先调用 `team_directory`，以任务描述查询好友和群聊候选，再根据结果中的职责、能力、群成员与分数选择目标，调用 `delegate_task` 并明确传入 `target_kind` 和 `target_id`。分数只提供候选顺序，不代表模型、工具或外部执行器已可用。`delegate_task` 仍兼容旧的 `auto` 模式：它按 `app.toml` 中的 `[[planner.rules]]` 关键词形成步骤，再依据好友能力分值和 `[matching]` 阈值选择好友；这个兼容模式不会自动选择群聊。缺少合适好友时只返回缺失能力和建议配置，**不会暗中创建**。小未应先用 `friend_create` 创建并配置好友，再重新查询和分派。需要新群聊时，用 `team_create` 指定已有好友 ID 和 `controlled` 或 `swarm` 模式，之后再分派。创建工具调用会显示审批，批准后才写配置。简单问题可以直接回答，不产生分派任务。
+用户在小未的聊天区发消息后，小未先进入与其他好友相同的 Agent loop。需要委派时，先调用 `team_directory`，以任务描述查询好友和群聊候选，再根据结果中的职责、能力、群成员与分数选择目标，调用 `delegate_task` 并明确传入 `target_kind` 和 `target_id`。分派成功后，小未会先在自己的对话中汇报进度，并以“小未”的身份向目标好友或群聊发送一条带任务 ID 的任务消息；目标对话框会先显示这条任务，再显示好友或群成员的回复。好友执行器收到的任务内容与该消息一致，记录也会进入对应作用域的 JSONL 历史。分数只提供候选顺序，不代表模型、工具或外部执行器已可用。`delegate_task` 仍兼容旧的 `auto` 模式：它按 `app.toml` 中的 `[[planner.rules]]` 关键词形成步骤，再依据好友能力分值和 `[matching]` 阈值选择好友；这个兼容模式不会自动选择群聊。缺少合适好友时只返回缺失能力和建议配置，**不会暗中创建**。小未应先用 `friend_create` 创建并配置好友，再重新查询和分派。需要新群聊时，用 `team_create` 指定已有好友 ID 和 `controlled` 或 `swarm` 模式，之后再分派。创建工具调用会显示审批，批准后才写配置。简单问题可以直接回答，不产生分派任务。
 
 创建好友时可以指定 `name`、`role`、已配置的 `model` 别名、`tools` 列表、`skills` 列表和能力熟练度映射 `capabilities`；创建结果会写入 `~/.FutureWork/agents/<ID>.toml`，Skill 写入同一文件的 `[extensions] skills`。例如调用 `POST /api/v1/agents` 时提交：
 

@@ -195,7 +195,8 @@ class Database:
     @staticmethod
     def message_dict(connection: sqlite3.Connection, row: sqlite3.Row) -> dict:
         message = dict(row)
-        message["from"] = "me" if message["sender_kind"] == "user" else "them"
+        message["from"] = ("me" if message["sender_kind"] == "user"
+                           else "delegate" if message["sender_kind"] == "delegate" else "them")
         if message["approval_id"]:
             approval = connection.execute("SELECT status, description, expires_at FROM approvals WHERE id=?", (message["approval_id"],)).fetchone()
             message["approval"] = approval["status"] == "pending" and approval["expires_at"] > utc_now() if approval else False

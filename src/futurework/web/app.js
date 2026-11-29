@@ -112,7 +112,8 @@ function renderChat() {
   $('#chatBody').innerHTML = welcome + messages.map((message) => {
     const own = message.from === 'me';
     const speakerAgent = agents.find((agent) => agent.name === message.speaker);
-    const face = assistant ? '<div class="avatar assistant-avatar">✦</div>' : avatar(speakerAgent || item);
+    const face = assistant || message.speaker === bootstrap.ui.assistant_name
+      ? '<div class="avatar assistant-avatar">✦</div>' : avatar(speakerAgent || item);
     const approvalCard = message.approval ? `<div class="task-card"><span class="task-card-label">待我审批</span><h4>${escapeHtml(message.approval_description)}</h4><button class="approve-action" data-approval="${message.approval_id}" data-decision="approve">批准</button><button class="approve-action" data-approval="${message.approval_id}" data-decision="reject" style="margin-left:15px;color:#a08373">拒绝</button></div>` : '';
     const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${message.task_id}">查看任务分派</button></div>` : '';
     return `<div class="message-row ${own ? 'mine' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble">${renderMessageText(message.text)}${approvalCard}${taskCard}</div></div></div>`;

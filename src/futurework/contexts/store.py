@@ -113,7 +113,7 @@ class MemoryStore:
                 scope = self._scope(message["conversation_id"], connection)
                 self.ensure_profile(scope)
                 key = f"{scope.kind}:{scope.id}"
-                if message["sender_kind"] == "user":
+                if message["sender_kind"] in {"user", "delegate"}:
                     self.last_user[key] = message["text"]
                 if message["id"] not in self.seen_ids:
                     self._append_jsonl(self.directory(scope) / "messages.jsonl", {

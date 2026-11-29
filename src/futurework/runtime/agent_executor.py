@@ -82,7 +82,8 @@ class AgentRuntime:
         """Run one Agent loop with bounded model recovery and tool feedback."""
         backend = self.backends.for_agent(run.agent_id)
         if backend is not None:
-            latest_user = next((item for item in reversed(run.history) if item.get("from") == "me"), None)
+            latest_user = next((item for item in reversed(run.history)
+                                if item.get("from") in {"me", "delegate"}), None)
             try:
                 answer = await backend.run(AgentRequest(
                     agent_id=run.agent_id, name=run.name, role=run.role,
@@ -130,7 +131,7 @@ class AgentRuntime:
         if mcp_servers and "mcp_list" in run.tools:
             system += "\n已授权的 MCP 服务 ID：" + "、".join(mcp_servers) + "。先用 mcp_list 查看工具说明，再调用 mcp_call。"
         messages = [{"role": "system", "content": system}]
-        messages.extend({"role": "user" if item["from"] == "me" else "assistant",
+        messages.extend({"role": "user" if item["from"] in {"me", "delegate"} else "assistant",
                          "source_id": str(item.get("id", "")),
                          "content": f"{item.get('speaker', run.name)}：{item['text']}" if item["from"] != "me" else item["text"]}
                         for item in run.history)

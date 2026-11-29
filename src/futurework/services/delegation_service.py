@@ -75,12 +75,15 @@ class DelegationService:
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "running"})
         outputs = []
         for step_id, agent, title in steps:
+            prompt = f"{self.config['execution']['step_instruction']}\n总任务：{request}\n子任务：{title}"
             with self.database.transaction() as connection:
                 connection.execute("UPDATE task_steps SET status='running' WHERE id=?", (step_id,))
-            prompt = f"{self.config['execution']['step_instruction']}\n总任务：{request}\n子任务：{title}"
+                assignment = self.message_service.insert(
+                    connection, agent["id"], "delegate", self.config["ui"]["assistant_name"],
+                    prompt, task_id=task_id)
             try:
                 answer = await self.agent_runtime.respond(
-                    agent, [{"from": "me", "text": prompt}], ScopeKey(FRIEND, agent["id"]))
+                    agent, [{**assignment, "from": "delegate"}], ScopeKey(FRIEND, agent["id"]))
             except asyncio.CancelledError:
                 with self.database.transaction() as connection:
                     connection.execute("UPDATE task_steps SET status='failed' WHERE id=?", (step_id,))
@@ -118,8 +121,8 @@ class DelegationService:
                 connection, ASSISTANT, "agent", self.config["ui"]["assistant_name"],
                 f"已将任务交给群聊「{group['name']}」，正在后台执行。完成后我会在这里汇报结果。",
                 task_id=task_id)
-            self.message_service.insert(connection, group_id, "system", "小未",
-                                        f"小未分派任务：{request}", task_id=task_id)
+            self.message_service.insert(connection, group_id, "delegate", self.config["ui"]["assistant_name"],
+                                        f"请协作处理：{request}", task_id=task_id)
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "running"})
         params = RunParams.from_platform("schedule", {**group, "kind": TEAM},
                                          request, f"delegate:{task_id}")

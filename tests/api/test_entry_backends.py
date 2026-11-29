@@ -2,6 +2,7 @@
 
 import sys
 import asyncio
+import json
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -12,6 +13,9 @@ from futurework.adapters.web.app import create_app as create_web_app
 from futurework.home import ensure_home
 from futurework.integrations.agent_backends.base import AgentRequest
 from futurework.integrations.agent_backends.subprocess_backend import SubprocessBackend
+from futurework.runtime.agent_executor import AgentRuntime
+from futurework.services.delegation_service import DelegationService
+from futurework.services.message_service import MessageService
 
 
 def configured_home(tmp_path):
@@ -51,6 +55,22 @@ def test_external_friend_in_web_and_cli(tmp_path):
     messages = client.get("/api/v1/conversations/external/messages").json()
     assert messages[-1]["text"] == "agent:你好"
     assert cli_chat(home, "external", "再见") == "agent:再见"
+
+
+def test_delegated_external_friend_keeps_xiaowei_task_in_chat(tmp_path):
+    app = create_web_app(configured_home(tmp_path))
+    database = app.state.database
+    service = DelegationService(
+        database, app.state.config, MessageService(database),
+        AgentRuntime(app.state.config, memory_store=app.state.memory_store), None)
+    result = json.loads(asyncio.run(service.execute("分析这个项目", "agent", "external")))
+    assert result["status"] == "completed"
+    messages = database.messages("external", 10)
+    assert [item["speaker"] for item in messages] == ["小未", "外部伙伴"]
+    assert messages[0]["from"] == "delegate"
+    assert "总任务：分析这个项目" in messages[0]["text"]
+    assert messages[1]["text"].startswith("agent:")
+    assert all(item["task_id"] == result["task_id"] for item in messages)
 
 
 def test_headless_api_requires_key_and_uses_same_runtime(tmp_path, monkeypatch):
