@@ -59,6 +59,21 @@ def ensure_home(override: str | Path | None = None) -> Path:
         target = home / source.name
         if not target.exists():
             target.write_bytes(source.read_bytes())
+    # Add known limits to old installations without changing chosen models or user limits.
+    models_file = home / "models.toml"
+    bundled_models = tomlkit.parse(resource_root.joinpath("models.toml").read_text(encoding="utf-8"))
+    user_models = tomlkit.parse(models_file.read_text(encoding="utf-8"))
+    changed = False
+    for alias, model in user_models.get("models", {}).items():
+        reference = bundled_models["models"].get(alias)
+        if (reference is not None and "context_window" not in model
+                and model.get("provider") == reference.get("provider")
+                and model.get("remote_id") == reference.get("remote_id")):
+            model["context_window"] = reference["context_window"]
+            changed = True
+    if changed:
+        from futurework.abilities.tools.management import atomic_text
+        atomic_text(models_file, tomlkit.dumps(user_models))
     assistant_file = home / "agents" / "assistant.toml"
     if assistant_file.is_file():
         assistant_doc = tomlkit.parse(assistant_file.read_text(encoding="utf-8"))

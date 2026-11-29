@@ -123,6 +123,12 @@ def load_user_config(home: Path) -> dict:
             raise ValueError(f"Invalid model alias {alias} in {home / 'models.toml'}")
         if model.get("model_type", "text") not in {"text", "vision", "image_generation", "image_edit", "video_generation"}:
             raise ValueError(f"Invalid model type for {alias}")
+        window = model.get("context_window")
+        if type(window) is not int or window <= 0:
+            raise ValueError(f"模型 {alias} 必须在 {home / 'models.toml'} 中配置正整数 context_window")
+        reserve = model.get("max_output_tokens", app.get("model", {}).get("max_output_tokens", 600))
+        if type(reserve) is not int or reserve <= 0 or (model.get("model_type", "text") in {"text", "vision"} and reserve >= window):
+            raise ValueError(f"模型 {alias} 的 max_output_tokens 必须为正整数且小于 context_window")
     for agent_id, agent in agents.items():
         if not agent.get("name") or not agent.get("role") or not isinstance(agent.get("capabilities", {}), dict):
             raise ValueError(f"Incomplete Agent definition: {home / 'agents' / f'{agent_id}.toml'}")

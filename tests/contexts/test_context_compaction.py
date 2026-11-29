@@ -29,6 +29,7 @@ def _setup(tmp_path, gateway):
     home = sample_home(tmp_path / "home")
     config = load_config(home)
     config["models"]["models"]["default_fast"]["context_window"] = 1200
+    config["models"]["models"]["default_fast"]["max_output_tokens"] = 200
     config["compaction"].update(trigger_ratio=0.3, minimum_remaining_tokens=100,
                                 preserve_recent_messages=2, max_passes=1, max_summary_chars=300)
     store = MemoryStore(home, config["memory"])
@@ -81,3 +82,26 @@ def test_provider_failure_uses_bounded_excerpt(tmp_path):
     record = json.loads((store.directory(ScopeKey("group", "launch")) / "compactions.jsonl").read_text())
     assert record["method"] == "excerpt"
     assert record["actor_id"] == "research"
+
+
+def test_each_alias_uses_its_own_window_and_output_reserve(tmp_path):
+    compactor, _ = _setup(tmp_path, Gateway())
+    compactor.models["small"] = {"context_window": 4096}
+    compactor.models["large"] = {"context_window": 32768}
+    request = [{"role": "user", "content": "a" * 9000}]
+    small = compactor.evaluate(ModelRequest("small", request))
+    large = compactor.evaluate(ModelRequest("large", request))
+    assert small.should_compact
+    assert not large.should_compact
+    assert large.remaining_tokens - small.remaining_tokens == 32768 - 4096
+
+
+def test_uncompressible_fixed_prompt_raises_before_provider_call(tmp_path):
+    gateway = Gateway()
+    compactor, _ = _setup(tmp_path, gateway)
+    import pytest
+    with pytest.raises(ValueError, match="无法继续压缩"):
+        asyncio.run(compactor.compact(
+            ModelRequest("default_fast", [{"role": "system", "content": "x" * 10000}]),
+            ScopeKey("assistant", "assistant"), "assistant"))
+    assert gateway.calls == 0

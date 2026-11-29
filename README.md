@@ -135,6 +135,7 @@ allow_insecure_http = false
 provider = "ollama"
 remote_id = "qwen2.5:7b"
 supports_tools = false
+context_window = 4096
 ```
 
 `remote_id` 必须是 Ollama 中实际存在的模型名；可以运行 `ollama list` 核对。上面的初始示例关闭了工具调用，因此选用它的小未只能聊天，不能调用 `delegate_task` 等工具。若要让小未协调团队，应选用本机已安装且支持工具调用的模型，并在 `~/.FutureWork/models.toml` 中调整该别名。例如已安装 `qwen3:8b` 时：
@@ -146,6 +147,8 @@ remote_id = "qwen3:8b"
 supports_tools = true
 context_window = 40960
 ```
+
+`context_window` 应填写该模型在当前服务中**实际可用的输入与输出总窗口**，单位为 Token。Ollama 的模型理论最大长度不等于实际 `num_ctx`；例如 `qwen3:0.6b` 如果按默认 4096 Token 运行，就先设置 `context_window = 4096`。提高 Ollama 的 `num_ctx` 并确认服务确实生效后，才相应调大该值。vLLM 同样按启动时生效的模型窗口填写。每个模型别名可独立配置，所以不同好友可分别使用不同的 Ollama、vLLM 实例与窗口。小模型若连系统提示词、工具定义和最近消息都容纳不了，压缩无法解决，需要缩短提示词或换更大窗口的模型。
 
 `qwen3:0.6b` 等小模型可能能回答短问题，却无法稳定处理小未较长的人物介绍、群聊信息和工具说明，表现为重复问候或忽略当前问题。`supports_tools` 只有在所选模型实际支持 Ollama 工具调用时才能设为 `true`。接着把 `~/.FutureWork/agents/assistant.toml` 中的 `[model] id` 改为 `ollama_local`，让小未的聊天、任务分派工具调用和群中控也使用本地模型：
 
@@ -458,7 +461,7 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 
 模型可调用 `memory_search(query, limit?, group_id?)`。小未和好友私聊先搜索各自的 `experiences.md`，没有相关命中再查各自的 `messages.jsonl`。群聊成员先查本群 `topics/*/<成员ID>.md`，再查 `overview.md` 和本群其他成员的经验文件；索引命中时会附带话题下的成员经验。仍未命中时，先查本人在本群的原始消息，再查本群全部原始消息。返回值是 JSON，包含命中层级、文件相对路径、内容、评分和可用的源消息 ID。好友私聊无法指定其他群；小未私聊只有明确指定已配置的群 ID 才能检索该群。当前检索为关键词匹配，不是向量语义搜索；中文用连续双字片段匹配。`context.toml [memory]` 中的 `search_*` 参数控制开关、文件/日志扫描量、结果数和长度。
 
-运行时按当前模型别名的 `context_window`、`max_output_tokens`（未填写时用 `context.toml [compaction]` 的默认值）、完整消息和工具定义估算 Token。达到触发比例或剩余预算阈值时，保留最近消息与完整工具调用轮次，将更早的消息交给当前模型总结为一条摘要；模型失败时使用有限长度的原文摘录。摘要仅替换本次模型请求中的旧消息，不会修改 SQLite 历史或 `messages.jsonl`。压缩记录写入当前作用域的 `compactions.jsonl`，包含参与者、源消息 ID、原文哈希、摘要、方法和压缩前后估算量。小未、好友和群聊各有独立目录。`[compaction]` 提供触发比例、窗口默认值、输出预留、最近消息数量、压缩轮数和摘要长度等配置。估算器按 UTF-8 字节数估算，实际平台 Token 计数可能不同；如果固定的系统提示词或最近消息本身超过模型窗口，需要扩大模型窗口或缩短输入。
+运行时按当前模型别名的 `context_window`、`max_output_tokens`（未填写时用 `app.toml [model] max_output_tokens`，与实际模型请求一致）、完整消息和工具定义估算 Token。每个模型都必须在 `models.toml` 中明确填写正整数 `context_window`；旧目录中未改名的内置模型会在初始化时补齐缺失窗口，用户已设置的值不会被覆盖；更换了 `remote_id` 的模型和新建模型需手动设置。达到触发比例或剩余预算阈值时，保留最近消息与完整工具调用轮次，将更早的消息交给当前模型总结为一条摘要；模型失败时使用有限长度的原文摘录。摘要请求也受同一模型窗口限制。摘要仅替换本次模型请求中的旧消息，不会修改 SQLite 历史或 `messages.jsonl`。压缩记录写入当前作用域的 `compactions.jsonl`，包含参与者、源消息 ID、原文哈希、摘要、方法和压缩前后估算量。小未、好友和群聊各有独立目录。`[compaction]` 提供触发比例、剩余预算阈值、最近消息数量、压缩轮数和摘要长度等配置；剩余阈值最多取窗口的十分之一，避免小模型始终触发压缩。估算器按 UTF-8 字节数估算，实际平台 Token 计数可能不同；如果固定的系统提示词或最近消息本身超过模型窗口，会明确报错，需要扩大模型窗口或缩短输入。修改配置后重启服务生效。
 
 ## 多种入口与外部 Agent 好友
 

@@ -55,3 +55,34 @@ def test_lan_local_model_requires_explicit_http_opt_in(tmp_path):
         'base_url = "http://192.168.1.20:11434/v1"\nallow_no_key = true\nallow_insecure_http = true',
     ))
     assert validate_home(home)["models"]["providers"]["ollama"]["allow_insecure_http"] is True
+
+
+def test_existing_model_windows_are_added_only_for_matching_builtins(tmp_path):
+    home = ensure_home(tmp_path / "existing")
+    models = home / "models.toml"
+    original = models.read_text()
+    models.write_text(original.replace("[models.default_fast]\ncontext_window = 128000",
+                                       "[models.default_fast]")
+                      .replace("[models.ollama_local]\n# Ollama often serves a smaller num_ctx than the model's advertised maximum.\ncontext_window = 4096",
+                               "[models.ollama_local]\n# Ollama often serves a smaller num_ctx than the model's advertised maximum."))
+    ensure_home(home)
+    import tomllib
+    with models.open("rb") as source:
+        configured = tomllib.load(source)["models"]
+    assert configured["default_fast"]["context_window"] == 128000
+    assert configured["ollama_local"]["context_window"] == 4096
+    models.write_text(models.read_text().replace('remote_id = "qwen2.5:7b"', 'remote_id = "qwen3:0.6b"')
+                      .replace("context_window = 4096\n", "", 1))
+    ensure_home(home)
+    import pytest
+    with pytest.raises(ValueError, match="ollama_local.*context_window"):
+        validate_home(home)
+
+
+def test_custom_model_without_window_is_rejected(tmp_path):
+    home = ensure_home(tmp_path / "custom-model")
+    models = home / "models.toml"
+    with models.open("a", encoding="utf-8") as output:
+        output.write('\n[models.custom_local]\nprovider = "ollama"\nremote_id = "qwen3:0.6b"\n')
+    with pytest.raises(ValueError, match="custom_local.*context_window"):
+        validate_home(home)

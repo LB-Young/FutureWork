@@ -35,11 +35,13 @@ base_url = "http://127.0.0.1:8011/v1"
 allow_no_key = true
 
 [models.ollama_second]
+context_window = 4096
 provider = "ollama_second"
 remote_id = "qwen3:8b"
 supports_tools = true
 
 [models.vllm_second]
+context_window = 8192
 provider = "vllm_second"
 remote_id = "local-code"
 supports_tools = true

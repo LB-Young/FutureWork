@@ -29,6 +29,7 @@ class ContextCompactor:
     def __init__(self, config: dict, gateway: Any, store: MemoryStore) -> None:
         self.policy = config["compaction"]
         self.models = config["models"]["models"]
+        self.default_output_tokens = config["model"]["max_output_tokens"]
         self.gateway = gateway
         self.store = store
 
@@ -39,15 +40,18 @@ class ContextCompactor:
     def evaluate(self, request: ModelRequest) -> ContextBudget:
         """Count system, conversation, tools, and structure against the chosen alias."""
         model = self.models[request.alias]
-        window = model.get("context_window", self.policy["default_context_window"])
-        reserve = model.get("max_output_tokens", self.policy["output_reserve_tokens"])
+        window = model["context_window"]
+        reserve = model.get("max_output_tokens", self.default_output_tokens)
         if type(window) is not int or window <= 0 or type(reserve) is not int or reserve <= 0:
             raise ValueError("model context_window and max_output_tokens must be positive integers")
+        if reserve >= window:
+            raise ValueError(f"模型 {request.alias} 的输出预留 {reserve} 不得大于等于上下文窗口 {window}")
         used = self._tokens({"messages": request.messages, "tools": request.tools})
         remaining = window - reserve - used
+        threshold = min(self.policy["minimum_remaining_tokens"], max(1, window // 10))
         return ContextBudget(used, remaining,
                              used / window >= self.policy["trigger_ratio"]
-                             or remaining <= self.policy["minimum_remaining_tokens"])
+                             or remaining <= threshold)
 
     def _prefix_end(self, messages: list[dict]) -> int:
         """Keep recent turns and never split an assistant/tool exchange."""
@@ -79,6 +83,8 @@ class ContextCompactor:
     async def compact(self, request: ModelRequest, scope: ScopeKey, actor_id: str) -> ModelRequest:
         """Bound model calls; on summary failure keep a deterministic, traceable excerpt."""
         if not self.policy["enabled"]:
+            if self.evaluate(request).remaining_tokens < 0:
+                raise ValueError(f"模型 {request.alias} 的请求超过配置的上下文窗口；请缩短输入或调整 models.toml 的 context_window")
             return request
         messages = list(request.messages)
         for _ in range(self.policy["max_passes"]):
@@ -97,10 +103,18 @@ class ContextCompactor:
             prompt = ("请将以下较早的会话历史压缩为继续当前任务所需的事实摘要。按适用情况记录目标、用户约束、"
                       "已做决定、文件及命令、工具结果、错误及修复、当前状态和待办。保留关键标识和未解决问题。"
                       "不要回答用户，也不要编造信息。")
+            # The summary request itself uses the same model and must fit its window.
+            summary_request = ModelRequest(request.alias, [
+                {"role": "system", "content": prompt}, {"role": "user", "content": source}])
+            while source and self.evaluate(summary_request).remaining_tokens < 0:
+                source = source[:max(0, len(source) // 2)]
+                summary_request = ModelRequest(request.alias, [
+                    {"role": "system", "content": prompt}, {"role": "user", "content": source}])
             method = "model"
             try:
-                result = await self.gateway.generate(ModelRequest(request.alias, [
-                    {"role": "system", "content": prompt}, {"role": "user", "content": source}]))
+                if self.evaluate(summary_request).remaining_tokens < 0:
+                    raise ValueError("summary prompt exceeds model window")
+                result = await self.gateway.generate(summary_request)
                 summary = result.text.strip()[:self.policy["max_summary_chars"]]
                 if not summary or self._tokens(summary) >= self._tokens(rendered):
                     raise ValueError("summary did not reduce context")
@@ -109,6 +123,9 @@ class ContextCompactor:
                 summary = source[:self.policy["max_summary_chars"]]
             replacement = {"role": "assistant", "content": "【较早会话摘要】\n" + summary}
             updated = [messages[0], replacement, *messages[end:]]
+            while summary and self.evaluate(ModelRequest(request.alias, updated, request.tools)).remaining_tokens < 0:
+                summary = summary[:len(summary) // 2]
+                replacement["content"] = "【较早会话摘要】\n" + summary
             if self._tokens(updated) >= self._tokens(messages):
                 break
             self.store._append_jsonl(self.store.directory(scope) / "compactions.jsonl", {
@@ -121,4 +138,7 @@ class ContextCompactor:
                 "input_tokens_before": self._tokens(messages), "input_tokens_after": self._tokens(updated),
             })
             messages = updated
-        return ModelRequest(request.alias, messages, request.tools)
+        result = ModelRequest(request.alias, messages, request.tools)
+        if self.evaluate(result).remaining_tokens < 0:
+            raise ValueError(f"模型 {request.alias} 的请求超过配置的上下文窗口，固定提示词、工具定义或保留消息无法继续压缩；请缩短输入或调整 models.toml 的 context_window")
+        return result
