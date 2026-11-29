@@ -360,9 +360,7 @@ $('#expandButton').addEventListener('click', async () => {
 $('#mobileActivityButton').addEventListener('click', () => $('#expandButton').click());
 $('#allFilter').addEventListener('click', async () => { approvalOnly = false; try { await refresh({ includeMessages: false }); } catch (error) { showToast(error.message); } });
 $('#approvalFilter').addEventListener('click', async () => {
-  approvalOnly = true; expanded = true;
-  $('#workspace').classList.add('expanded');
-  $('#expandButton').innerHTML = '⤡ <span>收起</span>';
+  approvalOnly = true;
   try { await refresh({ includeMessages: false }); } catch (error) { showToast(error.message); }
 });
 $('#agentSettings').addEventListener('click', openSettings);
