@@ -285,7 +285,7 @@ futurework serve
 
 | 平台或示例 | 默认别名 | 密钥环境变量 |
 | --- | --- | --- |
-| DeepSeek | `deepseek_flash`（默认，请求模型名为 `deepseek-flash`）、`default_fast`（兼容旧配置） | `DEEPSEEK_API_KEY` |
+| DeepSeek | `default_fast`（默认别名，请求模型名为 `deepseek-flash`）、`deepseek_flash`（同一模型的显式别名） | `DEEPSEEK_API_KEY` |
 | Kimi | `kimi_k3` | `MOONSHOT_API_KEY` |
 | MiniMax | `minimax_m3` | `MINIMAX_API_KEY` |
 | 小米 MiMo | `mimo_default` | `MIMO_API_KEY` |

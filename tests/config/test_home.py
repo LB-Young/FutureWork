@@ -12,9 +12,13 @@ def test_home_is_initialized_and_manual_config_survives(tmp_path):
     home = sample_home(tmp_path / "custom-home")
     import tomllib
     with (home / "app.toml").open("rb") as source:
-        assert tomllib.load(source)["model"]["default_model"] == "deepseek_flash"
+        assert tomllib.load(source)["model"]["default_model"] == "default_fast"
     with (home / "agents" / "assistant.toml").open("rb") as source:
-        assert tomllib.load(source)["model"]["id"] == "deepseek_flash"
+        assert tomllib.load(source)["model"]["id"] == "default_fast"
+    with (home / "models.toml").open("rb") as source:
+        default_model = tomllib.load(source)["models"]["default_fast"]
+    assert default_model["provider"] == "deepseek"
+    assert default_model["remote_id"] == "deepseek-flash"
     assert all((home / relative / "README.md").is_file() for relative in DIRECTORIES)
     assert "用户配置和运行数据" in (home / "README.md").read_text()
     assert (home / "agents" / "assistant.toml").is_file()

@@ -10,7 +10,7 @@ status = "active"
 tools = ["read", "glob", "skill_load", "media_generate", "video_analyze", "video_edit"]
 
 [model]
-id = "deepseek_flash"
+id = "default_fast"
 
 [capabilities]
 "media.video.understand" = 0.9

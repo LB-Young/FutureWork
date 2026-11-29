@@ -10,7 +10,7 @@ status = "active"
 tools = ["read", "glob", "skill_load", "media_generate", "image_analyze"]
 
 [model]
-id = "deepseek_flash"
+id = "default_fast"
 
 [capabilities]
 "media.image.understand" = 0.9
