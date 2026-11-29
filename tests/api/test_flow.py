@@ -18,6 +18,8 @@ from futurework.runtime.tool_dispatch import ToolRegistry
 from futurework.contexts.types import ScopeKey
 from futurework.abilities.tools.team_directory import handler as directory_handler
 from futurework.config_store.writer import ConfigStore
+from futurework.services.delegation_service import DelegationService
+from futurework.services.message_service import MessageService
 
 
 def send(client, conversation_id, body):
@@ -50,6 +52,64 @@ def test_assistant_dispatch_and_agent_file_survive_restart(tmp_path, monkeypatch
     with (home / "agents" / f"{created['id']}.toml").open("rb") as source:
         assert tomllib.load(source)["model"]["id"] == "default_fast"
     assert any(item["id"] == created["id"] for item in TestClient(create_app(home)).get("/api/v1/agents").json())
+
+
+def test_delegation_ack_is_saved_before_friend_finishes(tmp_path):
+    app = create_app(sample_home(tmp_path / "home"))
+    database = app.state.database
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowFriend:
+        async def respond(self, agent, history, scope):
+            started.set()
+            await release.wait()
+            return "项目分析已完成"
+
+    service = DelegationService(database, app.state.config, MessageService(database), SlowFriend(), None)
+
+    async def run():
+        pending = asyncio.create_task(service.execute("分析项目", "agent", "research"))
+        await asyncio.wait_for(started.wait(), 1)
+        messages = database.messages("assistant", 10)
+        ack = messages[-1]
+        assert ack["speaker"] == "小未"
+        assert "知知" in ack["text"] and "后台执行" in ack["text"]
+        assert database.messages("research", 10) == []
+        assert database.inbox(app.state.config, "recent") is not None
+        release.set()
+        outcome = json.loads(await pending)
+        assert outcome["status"] == "completed"
+        assert database.messages("assistant", 10)[-1]["task_id"] == outcome["task_id"]
+
+    asyncio.run(run())
+
+
+def test_delegation_ack_is_saved_before_group_finishes(tmp_path):
+    app = create_app(sample_home(tmp_path / "home"))
+    database = app.state.database
+    group = database.group("launch")
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowTeam:
+        async def run(self, task):
+            started.set()
+            await release.wait()
+            return ["已完成"]
+
+    service = DelegationService(database, app.state.config, MessageService(database), None, SlowTeam())
+
+    async def run():
+        pending = asyncio.create_task(service.execute("讨论发布", "group", group["id"]))
+        await asyncio.wait_for(started.wait(), 1)
+        ack = database.messages("assistant", 10)[-1]
+        assert group["name"] in ack["text"] and "后台执行" in ack["text"]
+        assert database.messages(group["id"], 10)[-1]["task_id"] == ack["task_id"]
+        release.set()
+        assert json.loads(await pending)["status"] == "completed"
+
+    asyncio.run(run())
 
 
 def test_assistant_chat_stays_in_its_own_conversation(tmp_path, monkeypatch):

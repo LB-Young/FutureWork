@@ -67,6 +67,11 @@ class DelegationService:
                 connection.execute("INSERT INTO task_steps VALUES (?, ?, ?, ?, ?, 'assigned', ?)",
                                    (step_id, task_id, agent["id"], capability, title, agent["version"]))
                 steps.append((step_id, agent, title))
+            names = "、".join(dict.fromkeys(agent["name"] for _, agent, _ in steps))
+            self.message_service.insert(
+                connection, ASSISTANT, "agent", self.config["ui"]["assistant_name"],
+                f"已将任务交给{names}，正在后台执行。完成后我会在这里汇报结果。",
+                task_id=task_id)
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "running"})
         outputs = []
         for step_id, agent, title in steps:
@@ -109,6 +114,10 @@ class DelegationService:
         with self.database.transaction() as connection:
             connection.execute("INSERT INTO tasks VALUES (?, ?, ?, 'running', ?)",
                                (task_id, group_id, request, utc_now()))
+            self.message_service.insert(
+                connection, ASSISTANT, "agent", self.config["ui"]["assistant_name"],
+                f"已将任务交给群聊「{group['name']}」，正在后台执行。完成后我会在这里汇报结果。",
+                task_id=task_id)
             self.message_service.insert(connection, group_id, "system", "小未",
                                         f"小未分派任务：{request}", task_id=task_id)
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "running"})

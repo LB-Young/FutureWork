@@ -5,6 +5,7 @@ let agents = [];
 let groups = [];
 let activity = [];
 let messages = [];
+const pendingMessages = new Map();
 let selected = 'assistant';
 let expanded = false;
 let approvalOnly = false;
@@ -67,7 +68,13 @@ async function refresh({ includeMessages = true } = {}) {
   groups = bootstrap.groups;
   activity = results[1];
   if (includeMessages && requestedConversation !== selected) return refresh();
-  if (includeMessages) messages = results[2];
+  if (includeMessages) {
+    const saved = results[2];
+    const pending = [...pendingMessages.values()]
+      .filter((message) => message.conversation_id === requestedConversation
+        && !saved.some((item) => item.client_message_id === message.client_message_id));
+    messages = [...saved, ...pending];
+  }
   renderContacts(); renderChat(); renderActivity();
   const latest = includeMessages ? messages.at(-1) : null;
   if (latest && requestedConversation !== 'assistant' && latest.from !== 'me') {
@@ -143,16 +150,27 @@ async function sendMessage(event) {
   const field = $('#messageInput');
   const text = field.value.trim();
   if (!text) return;
-  const submit = $('#messageForm .send-button');
-  submit.disabled = true;
+  const conversation = selected;
+  const clientMessageId = crypto.randomUUID();
+  field.value = '';
+  const optimistic = { id: clientMessageId, client_message_id: clientMessageId,
+    conversation_id: conversation, from: 'me', speaker: '你', text, created_at: new Date().toISOString() };
+  pendingMessages.set(clientMessageId, optimistic);
+  messages.push(optimistic);
+  renderChat();
   try {
-    await api(`/conversations/${encodeURIComponent(selected)}/messages`, {
-      method: 'POST', body: JSON.stringify({ client_message_id: crypto.randomUUID(), body: text })
+    await api(`/conversations/${encodeURIComponent(conversation)}/messages`, {
+      method: 'POST', body: JSON.stringify({ client_message_id: clientMessageId, body: text })
     });
-    field.value = '';
-    await refresh();
-  } catch (error) { showToast(error.message); }
-  finally { submit.disabled = false; }
+  } catch (error) {
+    if (selected === conversation && !field.value) field.value = text;
+    showToast(error.message);
+  } finally {
+    pendingMessages.delete(clientMessageId);
+    if (selected === conversation) {
+      try { await refresh(); } catch (error) { showToast(error.message); }
+    }
+  }
 }
 
 function closeOverlays() {
