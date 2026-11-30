@@ -496,14 +496,18 @@ futurework api
 curl -H "Authorization: Bearer $FUTUREWORK_API_KEY" http://127.0.0.1:8000/api/v1/agents
 ```
 
-Codex、OpenClaw 和 Claude Code 已作为内置好友安装，默认执行目录是 `~/.FutureWork/workspace/`。首次安装后运行 `futurework doctor` 并请求 `GET /api/v1/agents/<id>/health` 检查执行器；健康检查只验证 CLI 和配置，不代表模型账号有余额。外接好友自己的模型、工具、Skill 和内部操作权限由外接程序管理，FutureWork 好友配置只保存身份、职责、能力标签和执行器 profile。网页不会向外接好友展示 FutureWork 原生模型／工具开关，修改外接连接参数时编辑 `~/.FutureWork/agent_backends.toml` 并重启。内置 Codex 默认使用 `read-only` 沙箱，Claude Code 默认使用 `dontAsk` 权限模式；它们的无交互 CLI 调用不会生成 FutureWork 内可审批的操作卡片。已有用户目录若仍保留旧版完全未改动的内置 profile，下一次初始化会把旧 Codex `workspace-write` 和 Claude Code `acceptEdits` 默认值迁移到上述设置；用户自行修改过的 profile 不会被覆盖。需要可写操作时，应使用本身支持审批回调的接入协议，或由用户在外接程序环境中明确配置其权限；不要把外接好友的 `tools = []` 理解为限制外部程序的工具权限。用户自建好友仍是在 `~/.FutureWork/agents/` 写同名 TOML，再在 `agent_backends.toml` 定义 profile。下面展示一个自建的只读 Codex profile：
+Codex、OpenClaw 和 Claude Code 已作为内置好友安装，默认执行目录是 `~/.FutureWork/workspace/`。三者现在与自行接入的 OpenCode、Pi Agent 使用同一个 `kind = "cli"` 执行器；执行代码不按产品名称分支。每位好友的身份、职责和执行器引用在 `~/.FutureWork/agents/<id>.toml`，实际命令、参数、结果解析、健康检查和环境白名单在 `~/.FutureWork/agent_backends.toml`。只改这些 TOML 即可调整或添加本机 CLI 好友，改完重启服务。外接程序自行管理模型、工具、Skill 和内部操作权限；网页不会显示对它们无效的 FutureWork 原生能力开关。首次安装后运行 `futurework doctor` 或请求 `GET /api/v1/agents/<id>/health` 检查执行器；健康检查只验证命令和配置，不代表模型账户可用。
+
+默认 Codex 命令使用 `read-only` 沙箱，Claude Code 使用 `dontAsk` 权限模式。旧用户目录里未修改的默认 profile 会在初始化时更新为新的配置形式，旧好友的执行类型会转换为 `cli`；自定义的旧参数会迁移进 `arguments`，以便直接看到实际调用命令。CLI 本身没有 FutureWork 审批回传协议，因此如需可写操作，应在外接 CLI 自身的权限设置中明确配置，或用支持审批回调的进程桥接。外接好友 TOML 中的 `tools = []` 不是外接程序的权限限制。下面是一个单独配置的 Codex 好友：
 
 ```toml
 # ~/.FutureWork/agent_backends.toml
 [profiles.local_codex]
 executable = "codex"
 workdir = "/绝对路径/已授权项目"
-sandbox = "read-only"
+arguments = ["exec", "--skip-git-repo-check", "-s", "read-only", "-C", "{workdir}", "-o", "{output_file}", "{prompt}"]
+response_source = "file"
+response_format = "text"
 timeout_seconds = 120
 max_input_chars = 40000
 max_output_bytes = 1000000
@@ -522,15 +526,15 @@ status = "active"
 [capabilities]
 "engineering.code" = 0.95
 [execution]
-kind = "codex_cli"
+kind = "cli"
 profile = "local_codex"
 ```
 
-OpenClaw 好友使用 `openclaw agent --local --json`，同一好友的同一私聊或群聊作用域使用稳定的 OpenClaw session ID；不同作用域相互隔离。FutureWork 只传当前作用域上下文，不加 `--deliver`，因此不会向外部聊天渠道发送结果。若 OpenClaw 使用 nvm 安装且启动进程的 Node 版本偏旧，执行器会优先使用 OpenClaw 可执行文件同目录的 Node；也可在 profile 填 `node_bin = "/绝对路径/node所在目录"`。本机 OpenClaw 配置和模型服务必须由 OpenClaw 自身验证通过。
+默认 OpenClaw profile 的 `arguments` 写着 `agent --local --json --session-id {session_id} --timeout {timeout_seconds} --message {prompt}`；同一好友的同一私聊或群聊作用域使用稳定的 session ID。配置里没有 `--deliver`，所以不会向外部聊天渠道发送结果。若通过 nvm 安装，默认 `executable_dir_in_path = true` 会把 CLI 所在目录加到子进程 PATH；也可在 profile 中指定 `node_bin`。这些行为都由 profile 控制，不依赖 OpenClaw 专属 Python 逻辑。
 
-Claude Code 好友使用本机 `claude -p --output-format json`，每次显式提供当前作用域上下文并关闭 Claude 会话持久化。默认 `dontAsk` 模式不会自动接受需要确认的操作；其环境变量白名单包括 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_BASE_URL`。使用前通过 `claude auth status` 检查账号，再发送一个简短请求验证模型服务与余额。
+默认 Claude Code profile 的 `arguments` 指定 `-p --output-format json --permission-mode dontAsk --no-session-persistence {prompt}`，`response_path = "result"` 从 JSON 中取结果。环境变量白名单在同一 profile 中。修改权限模式、命令参数或结果字段，只需编辑该 TOML。使用前可通过 `claude auth status` 检查账号。
 
-新增 OpenCode、Pi Agent 或其他提供无交互命令的完整 Agent 时，优先使用通用 `kind = "cli"`。它只执行配置的可执行文件及参数数组，不经过 shell，也不要求 FutureWork 理解该 Agent 的模型和内部工具。`arguments` 中可使用 `{prompt}`（职责和当前作用域历史组成的完整提示）、`{message}`（本次任务原文）、`{scope_id}` 和稳定的 `{session_id}`。输出为纯文本时省略 `response_format`；输出为 JSON 时填 `response_format = "json"` 及字段路径 `response_path`。不同 CLI 的具体子命令、无交互参数和会话参数由该 CLI 的版本决定，先运行其 `--help` 再填写。示例仅演示配置格式，参数应按实际安装版本调整：
+新增 OpenCode、Pi Agent 或其他提供无交互命令的完整 Agent 时，使用同一个 `kind = "cli"`。它只执行配置的可执行文件及参数数组，不经过 shell。`arguments` 可使用 `{prompt}`（职责和当前作用域历史组成的完整提示）、`{message}`（本次任务原文）、`{scope_id}`、稳定的 `{session_id}`、`{workdir}`、`{timeout_seconds}` 和临时 `{output_file}`。`response_source` 可以是 `stdout`（默认）或 `file`；后者要求把 `{output_file}` 传给 CLI。`response_format` 可以是 `text`（默认）或 `json`；JSON 可用点分路径 `response_path`，数组结果再用 `response_item_path` 逐项取文本。`response_fallback_path` 是主路径为空时的后备字段；`failure_path` 与 `failure_values` 用于识别 CLI 的失败状态。`health_arguments` 和 `executable_dir_in_path` 也只在 TOML 中设置。不同 CLI 的具体子命令、无交互参数和会话参数由该 CLI 的版本决定，先运行其 `--help` 再填写。示例仅演示配置格式，参数应按实际安装版本调整：
 
 ```toml
 # ~/.FutureWork/agent_backends.toml

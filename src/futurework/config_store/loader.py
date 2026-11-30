@@ -79,9 +79,17 @@ def load_user_config(home: Path) -> dict:
             raise ValueError(f"Agent backend health_arguments must be a string array: {name}")
         if profile.get("response_format", "text") not in {"text", "json"}:
             raise ValueError(f"Agent backend response_format is invalid: {name}")
-        if "response_path" in profile and (not isinstance(profile["response_path"], str)
-                                           or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", profile["response_path"])):
-            raise ValueError(f"Agent backend response_path is invalid: {name}")
+        if profile.get("response_source", "stdout") not in {"stdout", "file"}:
+            raise ValueError(f"Agent backend response_source is invalid: {name}")
+        for field in ("response_path", "response_item_path", "response_fallback_path", "failure_path"):
+            if field in profile and (not isinstance(profile[field], str)
+                                     or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", profile[field])):
+                raise ValueError(f"Agent backend {field} is invalid: {name}")
+        if "failure_values" in profile and (not isinstance(profile["failure_values"], list)
+                                            or any(type(value) not in {str, bool, int} for value in profile["failure_values"])):
+            raise ValueError(f"Agent backend failure_values is invalid: {name}")
+        if "executable_dir_in_path" in profile and type(profile["executable_dir_in_path"]) is not bool:
+            raise ValueError(f"Agent backend executable_dir_in_path is invalid: {name}")
         if "approval_protocol" in profile and profile["approval_protocol"] != "jsonl-v1":
             raise ValueError(f"Agent backend approval_protocol is invalid: {name}")
         if "environment" in profile and (not isinstance(profile["environment"], list)
@@ -90,12 +98,6 @@ def load_user_config(home: Path) -> dict:
             raise ValueError(f"Agent backend environment must list variable names: {name}")
         if "auth_env" in profile and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", profile["auth_env"]):
             raise ValueError(f"Agent backend auth_env is invalid: {name}")
-        if "model" in profile and (not isinstance(profile["model"], str) or not profile["model"].strip()):
-            raise ValueError(f"Agent backend model is invalid: {name}")
-        if "sandbox" in profile and profile["sandbox"] not in {"read-only", "workspace-write"}:
-            raise ValueError(f"Agent backend sandbox is invalid: {name}")
-        if "permission_mode" in profile and profile["permission_mode"] not in {"plan", "dontAsk", "default", "acceptEdits"}:
-            raise ValueError(f"Claude Code permission mode is invalid: {name}")
         for limit in ("timeout_seconds", "health_timeout_seconds", "max_output_bytes", "max_answer_chars", "max_input_chars", "history_messages"):
             if limit in profile and (type(profile[limit]) is not int or profile[limit] <= 0):
                 raise ValueError(f"Invalid Agent backend {limit}: {name}")
@@ -166,9 +168,13 @@ def load_user_config(home: Path) -> dict:
                 if not isinstance(args, list) or not args or not any("{prompt}" in arg or "{message}" in arg for arg in args):
                     raise ValueError(f"CLI Agent {agent_id} needs arguments containing {{prompt}} or {{message}}")
                 if any(re.search(r"\{[^{}]+\}", arg) and
-                       any(field not in {"prompt", "message", "scope_id", "session_id"}
+                       any(field not in {"prompt", "message", "scope_id", "session_id", "workdir", "timeout_seconds", "output_file"}
                            for field in re.findall(r"\{([^{}]+)\}", arg)) for arg in args):
                     raise ValueError(f"CLI Agent {agent_id} has an unsupported argument placeholder")
+                if profile.get("response_source") == "file" and not any("{output_file}" in arg for arg in args):
+                    raise ValueError(f"CLI Agent {agent_id} must pass {{output_file}} to receive a file response")
+                if profile.get("response_item_path") and profile.get("response_format") != "json":
+                    raise ValueError(f"CLI Agent {agent_id} response_item_path requires JSON")
             if profile.get("approval_protocol") and kind != PROCESS:
                 raise ValueError(f"Agent {agent_id} approval_protocol requires process execution")
         load_skills(home, agent.get("extensions", {}).get("skills", []), settings["extensions"]["policy"].get("max_skill_chars", 12000))

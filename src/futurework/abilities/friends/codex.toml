@@ -10,5 +10,5 @@ tools = []
 "engineering.code" = 0.99
 "coding.review" = 0.95
 [execution]
-kind = "codex_cli"
+kind = "cli"
 profile = "codex_local"

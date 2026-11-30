@@ -9,5 +9,5 @@ tools = []
 [capabilities]
 "operations.assistance" = 0.9
 [execution]
-kind = "openclaw"
+kind = "cli"
 profile = "openclaw_local"

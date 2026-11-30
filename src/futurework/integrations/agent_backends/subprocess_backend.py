@@ -10,11 +10,11 @@ from typing import Awaitable, Callable
 from uuid import uuid5, NAMESPACE_URL
 
 from .base import AgentBackendError, AgentBackendResult, AgentRequest
-from futurework.kinds import CODEX, OPENCLAW, CLAUDE_CODE, PROCESS, CLI
+from futurework.kinds import PROCESS, CLI
 
 
 class SubprocessBackend:
-    """Dispatch Codex, OpenClaw or JSON-line process profiles."""
+    """Execute one declarative CLI profile or the cooperative JSONL process protocol."""
 
     def __init__(self, kind: str, profile: dict):
         self.kind = kind
@@ -32,8 +32,7 @@ class SubprocessBackend:
                 "scope_id": request.scope_id, "session_id": session_id}
 
     def _binary(self) -> str:
-        name = self.profile.get("executable", {CODEX: "codex", OPENCLAW: "openclaw",
-                                                CLAUDE_CODE: "claude"}.get(self.kind))
+        name = self.profile.get("executable")
         if not name or not (path := shutil.which(name)):
             raise RuntimeError(f"{self.kind} executable is unavailable: {name}")
         return path
@@ -41,14 +40,15 @@ class SubprocessBackend:
     def _environment(self, binary: str) -> dict[str, str]:
         allowed = self.profile.get("environment", ["PATH", "HOME", "LANG", "TMPDIR"])
         env = {key: os.environ[key] for key in allowed if key in os.environ}
-        node_bin = self.profile.get("node_bin") or (str(Path(binary).parent) if self.kind == OPENCLAW else None)
+        node_bin = self.profile.get("node_bin") or (str(Path(binary).parent)
+                                                    if self.profile.get("executable_dir_in_path") else None)
         if node_bin:
             env["PATH"] = f"{node_bin}:{env.get('PATH', '')}"
         return env
 
     async def health(self) -> dict:
         binary = self._binary()
-        command = [binary, *(self.profile.get("health_arguments", ["config", "validate"] if self.kind == OPENCLAW else ["--version"]))]
+        command = [binary, *self.profile.get("health_arguments", ["--version"])]
         process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE,
                                                        stderr=asyncio.subprocess.PIPE, env=self._environment(binary))
         stdout, stderr = await asyncio.wait_for(process.communicate(), self.profile.get("health_timeout_seconds", 10))
@@ -75,29 +75,10 @@ class SubprocessBackend:
             raise ValueError(f"external Agent workdir does not exist: {workdir}")
         with tempfile.TemporaryDirectory(prefix="futurework-agent-") as temporary:
             result_file = Path(temporary) / "last.txt"
-            if self.kind == CODEX:
-                sandbox = self.profile.get("sandbox", "read-only")
-                if sandbox not in {"read-only", "workspace-write"}:
-                    raise ValueError("Codex sandbox must be read-only or workspace-write")
-                command = [binary, "exec", "--skip-git-repo-check", "-s", sandbox, "-C", str(workdir),
-                           "-o", str(result_file)]
-                if self.profile.get("model"):
-                    command += ["-m", self.profile["model"]]
-                command.append(prompt)
-            elif self.kind == OPENCLAW:
-                session = transport_input["session_id"]
-                command = [binary, "agent", "--local", "--json", "--session-id", session,
-                           "--timeout", str(timeout), "--message", prompt]
-                if self.profile.get("openclaw_agent_id"):
-                    command += ["--agent", self.profile["openclaw_agent_id"]]
-            elif self.kind == CLAUDE_CODE:
-                mode = self.profile.get("permission_mode", "dontAsk")
-                if mode not in {"plan", "dontAsk", "default", "acceptEdits"}:
-                    raise ValueError("unsupported Claude Code permission mode")
-                command = [binary, "-p", "--output-format", "json",
-                           "--permission-mode", mode, "--no-session-persistence", prompt]
-            elif self.kind == CLI:
+            if self.kind == CLI:
                 values = {key: str(transport_input[key]) for key in ("prompt", "message", "scope_id", "session_id")}
+                values.update({"workdir": str(workdir), "timeout_seconds": str(timeout),
+                               "output_file": str(result_file)})
                 command = [binary, *(self._expand_argument(arg, values) for arg in self.profile["arguments"])]
             else:
                 command = [binary, *self.profile.get("arguments", [])]
@@ -129,49 +110,64 @@ class SubprocessBackend:
                 raise AgentBackendError(f"{self.kind} output exceeds configured limit", transport_output)
             if process.returncode:
                 detail = stderr.decode(errors="replace")[-500:]
-                if self.kind == CLAUDE_CODE:
-                    try:
-                        detail = str(json.loads(stdout.decode()).get("result", detail))[:500]
-                    except (ValueError, TypeError):
-                        pass
                 raise AgentBackendError(f"{self.kind} failed (exit {process.returncode}): {detail}", transport_output)
-            if self.kind == CODEX:
-                answer = result_file.read_text(encoding="utf-8") if result_file.exists() else ""
-            elif self.kind == CLI:
-                raw = stdout.decode(errors="replace").strip()
-                if self.profile.get("response_format", "text") == "json":
-                    try:
-                        value = json.loads(raw)
-                        for key in self.profile.get("response_path", "text").split("."):
-                            value = value[key]
-                        answer = value
-                    except (ValueError, TypeError, KeyError) as error:
-                        raise AgentBackendError("external CLI returned invalid JSON response", transport_output) from error
+            if self.kind == CLI:
+                if self.profile.get("response_source", "stdout") == "file":
+                    if not result_file.is_file():
+                        raise AgentBackendError("external CLI did not write its response file", transport_output)
+                    if result_file.stat().st_size > limit:
+                        raise AgentBackendError("external CLI response file exceeds configured limit", transport_output)
+                    raw = result_file.read_text(encoding="utf-8")
+                    transport_output["response_file"] = raw
                 else:
-                    answer = raw
+                    raw = stdout.decode(errors="replace")
+                answer = self._parse_response(raw, transport_output)
             else:
                 try:
                     raw = stdout.decode().strip()
-                    result = json.loads(raw if self.kind in {OPENCLAW, CLAUDE_CODE} else raw.splitlines()[-1])
+                    result = json.loads(raw.splitlines()[-1])
                 except (ValueError, IndexError) as error:
                     raise AgentBackendError(f"{self.kind} returned invalid JSON", transport_output) from error
-                if self.kind == OPENCLAW:
-                    if result.get("status") in {"error", "failed"}:
-                        raise AgentBackendError("OpenClaw reported a failed Agent turn", transport_output)
-                    payloads = result.get("result", {}).get("payloads", result.get("payloads", []))
-                    answer = "\n".join(part.get("text", "") for part in payloads if isinstance(part, dict))
-                    if not answer:
-                        answer = result.get("text", "")
-                elif self.kind == CLAUDE_CODE:
-                    if result.get("is_error"):
-                        raise AgentBackendError("Claude Code reported a failed Agent turn", transport_output)
-                    answer = result.get("result", "")
-                else:
-                    answer = result.get("text", "")
+                answer = result.get("text", "")
             if not isinstance(answer, str) or not answer.strip():
                 raise AgentBackendError(f"{self.kind} returned no answer", transport_output)
             return AgentBackendResult(answer.strip()[:self.profile.get("max_answer_chars", 50000)],
                                       {**transport_output, "answer": answer})
+
+    @staticmethod
+    def _field(value, path: str):
+        """Read a dotted JSON object path without evaluating profile content."""
+        for key in path.split("."):
+            value = value[key]
+        return value
+
+    def _parse_response(self, raw: str, transport_output: dict) -> str:
+        """Extract text, JSON fields, or a list of payloads according to the profile."""
+        if self.profile.get("response_format", "text") == "text":
+            return raw.strip()
+        try:
+            result = json.loads(raw)
+            failure_path = self.profile.get("failure_path")
+            try:
+                failure_value = self._field(result, failure_path) if failure_path else None
+            except (KeyError, TypeError):
+                failure_value = None
+            if failure_path and failure_value in self.profile.get("failure_values", [True]):
+                raise AgentBackendError("external CLI reported a failed turn", transport_output)
+            try:
+                value = self._field(result, self.profile.get("response_path", "text"))
+            except (KeyError, TypeError):
+                if not self.profile.get("response_fallback_path"):
+                    raise
+                value = self._field(result, self.profile["response_fallback_path"])
+            if isinstance(value, list):
+                item_path = self.profile["response_item_path"]
+                value = "\n".join(self._field(item, item_path) for item in value)
+            if not value and self.profile.get("response_fallback_path"):
+                value = self._field(result, self.profile["response_fallback_path"])
+            return value
+        except (ValueError, TypeError, KeyError, IndexError) as error:
+            raise AgentBackendError("external CLI returned invalid JSON response", transport_output) from error
 
     @staticmethod
     def _expand_argument(argument: str, values: dict[str, str]) -> str:

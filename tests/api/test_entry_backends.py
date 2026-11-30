@@ -4,6 +4,7 @@ import sys
 import asyncio
 import json
 import tomllib
+from importlib.resources import files
 from uuid import uuid4
 
 import pytest
@@ -50,22 +51,37 @@ def configured_home(tmp_path):
     return home
 
 
-def test_legacy_bundled_external_profiles_migrate_without_overwriting_custom_profiles(tmp_path):
+def test_legacy_bundled_external_profiles_migrate_to_cli_toml(tmp_path):
     home = ensure_home(tmp_path / "home")
     backends_file = home / "agent_backends.toml"
-    text = backends_file.read_text(encoding="utf-8")
-    text = text.replace('sandbox = "read-only"', 'model = "gpt-6.2-sol"\nsandbox = "workspace-write"')
-    text = text.replace('permission_mode = "dontAsk"', 'permission_mode = "acceptEdits"')
-    backends_file.write_text(text, encoding="utf-8")
+    backends_file.write_text(
+        '[profiles.codex_local]\nexecutable = "codex"\nsandbox = "workspace-write"\n'
+        '[profiles.openclaw_local]\nexecutable = "openclaw"\n'
+        '[profiles.claude_code_local]\nexecutable = "claude"\npermission_mode = "acceptEdits"\n',
+        encoding="utf-8")
+    friend = home / "agents" / "codex.toml"
+    friend.write_text(friend.read_text(encoding="utf-8").replace('kind = "cli"', 'kind = "codex_cli"'),
+                      encoding="utf-8")
     ensure_home(home)
     profiles = tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"]
-    assert profiles["codex_local"]["sandbox"] == "read-only"
-    assert "model" not in profiles["codex_local"]
-    assert profiles["claude_code_local"]["permission_mode"] == "dontAsk"
-    backends_file.write_text(backends_file.read_text(encoding="utf-8").replace(
-        'sandbox = "read-only"', 'sandbox = "workspace-write"'), encoding="utf-8")
+    assert profiles["codex_local"]["arguments"][4] == "-C"
+    assert "workspace-write" in profiles["codex_local"]["arguments"]
+    assert "acceptEdits" in profiles["claude_code_local"]["arguments"]
+    assert tomllib.loads(friend.read_text(encoding="utf-8"))["execution"]["kind"] == "cli"
     ensure_home(home)
-    assert tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"]["codex_local"]["sandbox"] == "workspace-write"
+    assert tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"] == profiles
+
+
+def test_unmodified_legacy_profiles_receive_safe_declarative_defaults(tmp_path):
+    home = ensure_home(tmp_path / "home")
+    legacy = files("futurework").joinpath("defaults", "legacy_agent_profiles.toml").read_text()
+    backends_file = home / "agent_backends.toml"
+    backends_file.write_text(legacy, encoding="utf-8")
+    ensure_home(home)
+    profiles = tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"]
+    assert "read-only" in profiles["codex_local"]["arguments"]
+    assert "-m" not in profiles["codex_local"]["arguments"]
+    assert "dontAsk" in profiles["claude_code_local"]["arguments"]
 
 
 def test_external_friend_in_web_and_cli(tmp_path):
@@ -167,10 +183,13 @@ def test_codex_and_openclaw_command_contracts(tmp_path):
     )
     cli.chmod(0o700)
     request = AgentRequest("external", "伙伴", "回答问题", "agent", "external", "你好", ())
-    profile = {"executable": str(cli), "workdir": str(tmp_path), "timeout_seconds": 5}
-    codex = SubprocessBackend("codex_cli", profile)
-    claw = SubprocessBackend("openclaw", profile)
-    claude = SubprocessBackend("claude_code", profile)
+    bundled = tomllib.loads(files("futurework").joinpath("defaults", "agent_backends.toml").read_text())
+    def backend(name):
+        return SubprocessBackend("cli", {**bundled["profiles"][name], "executable": str(cli),
+                                         "workdir": str(tmp_path), "timeout_seconds": 5})
+    codex = backend("codex_local")
+    claw = backend("openclaw_local")
+    claude = backend("claude_code_local")
     assert asyncio.run(codex.health())["ok"]
     assert asyncio.run(claw.health())["ok"]
     assert asyncio.run(claude.health())["ok"]

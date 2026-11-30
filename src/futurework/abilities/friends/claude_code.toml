@@ -10,5 +10,5 @@ tools = []
 "engineering.code" = 0.95
 "coding.review" = 0.95
 [execution]
-kind = "claude_code"
+kind = "cli"
 profile = "claude_code_local"

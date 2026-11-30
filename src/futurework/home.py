@@ -54,27 +54,42 @@ def ensure_home(override: str | Path | None = None) -> Path:
         if not explanation.exists():
             explanation.write_text(f"# {directory.name}\n\n{purpose}\n", encoding="utf-8")
     for source in resource_root.iterdir():
-        if not source.name.endswith(".toml") or source.name == "environment.toml":
+        if not source.name.endswith(".toml") or source.name in {"environment.toml", "legacy_agent_profiles.toml"}:
             continue
         target = home / source.name
         if not target.exists():
             target.write_bytes(source.read_bytes())
-    # Migrate only the exact bundled legacy profiles; preserve user-customized execution policy.
+    # Materialize packaged CLI profiles in the user's TOML, preserving connection overrides.
     backends_file = home / "agent_backends.toml"
     backends_doc = tomlkit.parse(backends_file.read_text(encoding="utf-8"))
     profiles = backends_doc.get("profiles", {})
-    codex_legacy = {"executable": "codex", "model": "gpt-6.2-sol", "sandbox": "workspace-write",
-                    "environment": ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]}
-    claude_legacy = {"executable": "claude", "permission_mode": "acceptEdits",
-                     "environment": ["PATH", "HOME", "LANG", "TMPDIR", "ANTHROPIC_API_KEY",
-                                     "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]}
+    bundled_backends = tomlkit.parse(resource_root.joinpath("agent_backends.toml").read_text(encoding="utf-8"))
+    legacy_data = tomlkit.parse(resource_root.joinpath("legacy_agent_profiles.toml").read_text(encoding="utf-8"))
+    legacy_defaults = legacy_data["profiles"]
     migrated = False
-    if "codex_local" in profiles and dict(profiles["codex_local"]) == codex_legacy:
-        del profiles["codex_local"]["model"]
-        profiles["codex_local"]["sandbox"] = "read-only"
-        migrated = True
-    if "claude_code_local" in profiles and dict(profiles["claude_code_local"]) == claude_legacy:
-        profiles["claude_code_local"]["permission_mode"] = "dontAsk"
+    for name, bundled in bundled_backends.get("profiles", {}).items():
+        if name not in profiles or "arguments" in profiles[name]:
+            continue
+        existing = profiles[name]
+        if name in legacy_defaults and dict(existing) == dict(legacy_defaults[name]):
+            profiles[name] = bundled
+            migrated = True
+            continue
+        args = list(bundled["arguments"])
+        for key, flag in legacy_data["argument_replacements"].items():
+            if key in existing and flag in args:
+                args[args.index(flag) + 1] = existing[key]
+        for key, rule in legacy_data["argument_insertions"].items():
+            if key in existing and rule["before"] in args:
+                at = args.index(rule["before"])
+                args[at:at] = [rule["flag"], existing[key]]
+        existing["arguments"] = args
+        for key, value in bundled.items():
+            if key != "arguments" and key not in existing:
+                existing[key] = value
+        for key in (*legacy_data["argument_replacements"], *legacy_data["argument_insertions"]):
+            if key in existing:
+                del existing[key]
         migrated = True
     if migrated:
         from futurework.abilities.tools.management import atomic_text
@@ -127,6 +142,16 @@ def ensure_home(override: str | Path | None = None) -> Path:
                 target = target_dir / source.name
                 if not target.exists():
                     target.write_bytes(source.read_bytes())
+        if category == "agents":
+            for definition in target_dir.glob("*.toml"):
+                doc = tomlkit.parse(definition.read_text(encoding="utf-8"))
+                execution = doc.get("execution", {})
+                if (execution.get("kind") not in {None, "native", "cli", "process", "http"}
+                        and execution.get("profile") in profiles
+                        and "arguments" in profiles[execution["profile"]]):
+                    execution["kind"] = "cli"
+                    from futurework.abilities.tools.management import atomic_text
+                    atomic_text(definition, tomlkit.dumps(doc))
         memory_root = home / "memory" / category
         for definition in target_dir.glob("*.toml"):
             if category == "agents" and definition.stem == "assistant":

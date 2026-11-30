@@ -11,5 +11,5 @@ def test_doctor_returns_failure_for_unavailable_backend(tmp_path, monkeypatch, c
     monkeypatch.setattr(SubprocessBackend, "health", unavailable)
     assert main(["--home", str(tmp_path / "home"), "doctor"]) == 1
     output = capsys.readouterr().out
-    assert "openclaw (openclaw): unavailable" in output
+    assert "openclaw (cli): unavailable" in output
     assert "configuration invalid" in output
