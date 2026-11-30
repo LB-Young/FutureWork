@@ -212,6 +212,17 @@ function openSettings() {
   const agent = selected === 'assistant' ? bootstrap.assistant : agents.find((item) => item.id === selected);
   if (!agent) return;
   settingsAgent = agent;
+  const external = agent.execution_kind && agent.execution_kind !== 'native';
+  $('#settingsDrawer').querySelectorAll('.form-section, #saveSettings').forEach((element) => { element.hidden = external; });
+  let note = $('#externalConnectionNote');
+  if (!note) {
+    note = document.createElement('div');
+    note.id = 'externalConnectionNote';
+    note.className = 'form-section';
+    $('#settingsDrawer .drawer-body').append(note);
+  }
+  note.hidden = !external;
+  if (external) note.textContent = `${agent.name} 自行管理模型、工具和操作权限。FutureWork 负责分派任务并展示结果；连接参数请在 ~/.FutureWork/agent_backends.toml 中配置。普通 CLI 接入无法转发内部审批，实际操作权限以该执行器自身配置为准；支持 JSONL 审批协议的进程可在这里请求审批。`;
   $('#drawerTitle').textContent = `${agent.name}的能力配置`;
   $('#drawerAgentName').textContent = agent.name;
   $('#drawerAgentRole').textContent = agent.role;

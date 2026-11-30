@@ -35,6 +35,24 @@ class ToolApprovalStore:
             self.database.emit(connection, "approval.created", {"approval_id": approval_id, "conversation_id": scope.id})
         return approval_id
 
+    def request_external(self, agent_id: str, scope: ScopeKey, event: dict) -> str:
+        """Bind one external Agent operation to the normal approval inbox."""
+        approval_id = str(uuid4())
+        proposal = {"kind": "external_operation", "external_id": event["id"],
+                    "operation": event.get("operation"), "details": event.get("details")}
+        description = f"{agent_id} 请求审批：{event['description']}"
+        expires_at = (datetime.now(timezone.utc) + timedelta(
+            seconds=self.config["tool_execution"]["approval_wait_seconds"])).isoformat()
+        with self.database.transaction() as connection:
+            connection.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
+                               (approval_id, scope.id, agent_id, description,
+                                json.dumps(proposal, ensure_ascii=False), expires_at, utc_now()))
+            self.message_service.insert(connection, scope.id, "system", "系统", description,
+                                        approval_id=approval_id)
+            self.database.emit(connection, "approval.created", {"approval_id": approval_id,
+                                                                  "conversation_id": scope.id})
+        return approval_id
+
     async def wait(self, approval_id: str) -> bool:
         """Poll one durable decision until approval, rejection or timeout."""
         policy = self.config["tool_execution"]

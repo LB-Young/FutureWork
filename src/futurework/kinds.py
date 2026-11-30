@@ -16,6 +16,7 @@ CODEX = KINDS["execution"]["codex"]
 OPENCLAW = KINDS["execution"]["openclaw"]
 CLAUDE_CODE = KINDS["execution"]["claude_code"]
 PROCESS = KINDS["execution"]["process"]
+CLI = KINDS["execution"]["cli"]
 HTTP = KINDS["execution"]["http"]
 EXECUTION_KINDS = frozenset(KINDS["execution"].values())
 DELEGATION_AUTO = KINDS["delegation_target"]["auto"]

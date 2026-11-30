@@ -1,7 +1,7 @@
 """Define the request and result contract shared by external Agent adapters."""
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,8 @@ class AgentBackend(Protocol):
 
     def trace_input(self, request: AgentRequest) -> dict: ...
 
-    async def run_detailed(self, request: AgentRequest) -> AgentBackendResult: ...
+    async def run_detailed(self, request: AgentRequest,
+                           approval: Callable[[dict], Awaitable[bool]] | None = None) -> AgentBackendResult: ...
 
     async def run(self, request: AgentRequest) -> str: ...
 

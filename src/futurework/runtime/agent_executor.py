@@ -105,7 +105,24 @@ class AgentRuntime:
                     "transport_input": backend.trace_input(external_request),
                 })
             try:
-                external_result = await backend.run_detailed(external_request)
+                if self.approval_store is not None and self.config["agent_execution"].get(run.agent_id, {}).get("kind") == "process":
+                    async def approve_external(event: dict) -> bool:
+                        approval_id = self.approval_store.request_external(run.agent_id, run.scope, event)
+                        if trace:
+                            self.memory_store.record(run.scope, "external_calls", {
+                                "type": "external_approval_request", "run_id": run_id,
+                                "task_id": task_id, "call_id": call_id, "approval_id": approval_id,
+                                "actor_id": run.agent_id, "event": event})
+                        permitted = await self.approval_store.wait(approval_id)
+                        if trace:
+                            self.memory_store.record(run.scope, "external_calls", {
+                                "type": "external_approval_decision", "run_id": run_id,
+                                "task_id": task_id, "call_id": call_id, "approval_id": approval_id,
+                                "actor_id": run.agent_id, "decision": "approve" if permitted else "reject"})
+                        return permitted
+                    external_result = await backend.run_detailed(external_request, approval=approve_external)
+                else:
+                    external_result = await backend.run_detailed(external_request)
                 answer = external_result.text
             except asyncio.CancelledError:
                 if trace:

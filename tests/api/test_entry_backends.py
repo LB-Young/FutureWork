@@ -3,6 +3,7 @@
 import sys
 import asyncio
 import json
+import tomllib
 from uuid import uuid4
 
 import pytest
@@ -15,6 +16,7 @@ from futurework.home import ensure_home
 from futurework.integrations.agent_backends.base import AgentRequest
 from futurework.integrations.agent_backends.subprocess_backend import SubprocessBackend
 from futurework.runtime.agent_executor import AgentRuntime
+from futurework.runtime.tool_approvals import ToolApprovalStore
 from futurework.runtime.errors import UncertainOutcomeError
 from futurework.contexts.types import ScopeKey
 from futurework.services.delegation_service import DelegationService
@@ -46,6 +48,24 @@ def configured_home(tmp_path):
         encoding="utf-8",
     )
     return home
+
+
+def test_legacy_bundled_external_profiles_migrate_without_overwriting_custom_profiles(tmp_path):
+    home = ensure_home(tmp_path / "home")
+    backends_file = home / "agent_backends.toml"
+    text = backends_file.read_text(encoding="utf-8")
+    text = text.replace('sandbox = "read-only"', 'model = "gpt-6.2-sol"\nsandbox = "workspace-write"')
+    text = text.replace('permission_mode = "dontAsk"', 'permission_mode = "acceptEdits"')
+    backends_file.write_text(text, encoding="utf-8")
+    ensure_home(home)
+    profiles = tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"]
+    assert profiles["codex_local"]["sandbox"] == "read-only"
+    assert "model" not in profiles["codex_local"]
+    assert profiles["claude_code_local"]["permission_mode"] == "dontAsk"
+    backends_file.write_text(backends_file.read_text(encoding="utf-8").replace(
+        'sandbox = "read-only"', 'sandbox = "workspace-write"'), encoding="utf-8")
+    ensure_home(home)
+    assert tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"]["codex_local"]["sandbox"] == "workspace-write"
 
 
 def test_external_friend_in_web_and_cli(tmp_path):
@@ -157,3 +177,93 @@ def test_codex_and_openclaw_command_contracts(tmp_path):
     assert asyncio.run(codex.run(request)) == "Codex 完成"
     assert asyncio.run(claw.run(request)) == "OpenClaw 完成"
     assert asyncio.run(claude.run(request)) == "Claude Code 完成"
+
+
+def test_configured_cli_friend_uses_argv_and_json_response(tmp_path):
+    """A new CLI Agent needs only a profile and friend TOML, not a Python adapter."""
+    home = ensure_home(tmp_path / "home")
+    script = home / "workspace" / "agent.py"
+    script.write_text(
+        '"""Echo the configured CLI argument as JSON."""\n'
+        'import json, sys\n'
+        'print(json.dumps({"result": {"text": sys.argv[1]}}))\n', encoding="utf-8")
+    (home / "agent_backends.toml").write_text(
+        '[profiles.custom]\nexecutable = "' + sys.executable + '"\n'
+        'arguments = ["' + str(script) + '", "{message}"]\n'
+        'response_format = "json"\nresponse_path = "result.text"\n', encoding="utf-8")
+    (home / "agents" / "custom.toml").write_text(
+        'schema_version = 1\nid = "custom"\nname = "自定义助手"\nrole = "完成请求"\n'
+        'kind = "friend"\nstatus = "active"\n[capabilities]\n"general" = 0.9\n'
+        '[execution]\nkind = "cli"\nprofile = "custom"\n', encoding="utf-8")
+    client = TestClient(create_web_app(home))
+    response = client.post("/api/v1/conversations/custom/messages",
+                           json={"client_message_id": str(uuid4()), "body": "你好"})
+    assert response.status_code == 202
+    assert client.get("/api/v1/conversations/custom/messages").json()[-1]["text"] == "你好"
+    assert next(agent for agent in client.get("/api/v1/bootstrap").json()["agents"]
+                if agent["id"] == "custom")["execution_kind"] == "cli"
+    assert client.patch("/api/v1/agents/custom", json={"expected_version": 1, "model": "default_fast",
+                                                      "tools": [], "approval": True}).status_code == 422
+
+
+def test_process_approval_protocol_round_trip(tmp_path):
+    """An external Agent pauses for a decision and receives the exact answer."""
+    script = tmp_path / "agent.py"
+    script.write_text(
+        '"""Request approval and wait for the matching decision."""\n'
+        'import json, sys\n'
+        'request = json.loads(sys.stdin.readline())\n'
+        'print(json.dumps({"type": "approval_request", "id": "op-1", '
+        '"description": "修改文件", "operation": "write"}), flush=True)\n'
+        'decision = json.loads(sys.stdin.readline())\n'
+        'print(json.dumps({"text": request["message"] + ":" + decision["decision"]}), flush=True)\n',
+        encoding="utf-8")
+    backend = SubprocessBackend("process", {"executable": sys.executable,
+                                "arguments": [str(script)], "workdir": str(tmp_path),
+                                "approval_protocol": "jsonl-v1", "timeout_seconds": 5})
+    request = AgentRequest("custom", "伙伴", "执行", "agent", "custom", "任务", ())
+    async def approve(event):
+        assert event["id"] == "op-1"
+        return True
+    assert asyncio.run(backend.run_detailed(request, approval=approve)).text == "任务:approve"
+    assert asyncio.run(backend.run_detailed(request)).text == "任务:reject"
+
+
+def test_process_approval_appears_in_inbox_and_returns_decision(tmp_path):
+    """The runtime persists an external approval and relays the user's decision."""
+    home = configured_home(tmp_path)
+    script = home / "workspace" / "agent.py"
+    script.write_text(
+        '"""Wait for a FutureWork approval before completing a request."""\n'
+        'import json, sys\n'
+        'json.loads(sys.stdin.readline())\n'
+        'print(json.dumps({"type": "approval_request", "id": "write-1", '
+        '"description": "写入报告", "operation": "write", "details": {"path": "report.md"}}), flush=True)\n'
+        'decision = json.loads(sys.stdin.readline())\n'
+        'print(json.dumps({"text": decision["decision"]}), flush=True)\n', encoding="utf-8")
+    with (home / "agent_backends.toml").open("a", encoding="utf-8") as output:
+        output.write('approval_protocol = "jsonl-v1"\n')
+    app = create_web_app(home)
+    client = TestClient(app)
+    database = app.state.database
+    service = MessageService(database)
+    runtime = AgentRuntime(app.state.config, memory_store=app.state.memory_store,
+                           approval_store=ToolApprovalStore(database, service, app.state.config))
+
+    async def run():
+        turn = asyncio.create_task(runtime.respond(database.agent("external"),
+                                   [{"from": "me", "text": "请写报告"}], ScopeKey("agent", "external")))
+        for _ in range(100):
+            approvals = client.get("/api/v1/approvals").json()
+            if approvals:
+                break
+            await asyncio.sleep(0.02)
+        else:
+            pytest.fail("external approval did not appear")
+        assert approvals[0]["proposal"]["external_id"] == "write-1"
+        assert database.messages("external", 10)[-1]["approval_id"] == approvals[0]["id"]
+        assert client.post(f"/api/v1/approvals/{approvals[0]['id']}/decision",
+                           json={"decision": "approve"}).status_code == 200
+        assert await turn == "approve"
+
+    asyncio.run(run())

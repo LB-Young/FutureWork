@@ -10,6 +10,7 @@ codex = "codex_cli"
 openclaw = "openclaw"
 claude_code = "claude_code"
 process = "process"
+cli = "cli"
 http = "http"
 
 [team_mode]

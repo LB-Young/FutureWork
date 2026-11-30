@@ -78,6 +78,8 @@ class AgentService:
         existing = self.assistant() if agent_id == ASSISTANT else self.database.agent(agent_id)
         if not existing:
             raise AgentServiceError(404, "agent not found")
+        if self.config["agent_execution"].get(agent_id, {}).get("kind", NATIVE) != NATIVE:
+            raise AgentServiceError(422, "外接 Agent 的模型、工具与审批由外接程序管理；请修改连接配置")
         if proposal["model"] not in self.config["model"]["available_models"]:
             raise AgentServiceError(422, "model is not available")
         tools = proposal["tools"]
@@ -129,7 +131,7 @@ class AgentService:
             if row["status"] != "pending" or row["expires_at"] <= utc_now():
                 raise AgentServiceError(409, "approval is no longer pending")
             proposal = json.loads(row["proposal"])
-            is_tool_call = proposal.get("kind") == "tool_call"
+            is_tool_call = proposal.get("kind") in {"tool_call", "external_operation"}
             if decision == "approve" and not is_tool_call:
                 self.apply_patch(connection, write_config, row["agent_id"], json.loads(row["proposal"]))
             status = "approved" if decision == "approve" else "rejected"

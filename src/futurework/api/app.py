@@ -164,7 +164,8 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     def bootstrap():
         pending_approval_count = len(database.inbox(config, "approvals"))
         return {
-            "agents": database.agents(), "assistant": agent_service.assistant(), "groups": database.groups(),
+            "agents": [{**agent, "execution_kind": config["agent_execution"].get(agent["id"], {}).get("kind", "native")}
+                       for agent in database.agents()], "assistant": agent_service.assistant(), "groups": database.groups(),
             "ui": config["ui"], "models": config["model"]["available_models"],
             "tools": config["permissions"]["available_tools"],
             "assistant_tools": list(dict.fromkeys([*config["permissions"]["available_tools"],

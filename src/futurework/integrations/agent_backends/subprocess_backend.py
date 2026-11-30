@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from uuid import uuid4
+from typing import Awaitable, Callable
+from uuid import uuid5, NAMESPACE_URL
 
 from .base import AgentBackendError, AgentBackendResult, AgentRequest
-from futurework.kinds import CODEX, OPENCLAW, CLAUDE_CODE, PROCESS
+from futurework.kinds import CODEX, OPENCLAW, CLAUDE_CODE, PROCESS, CLI
 
 
 class SubprocessBackend:
@@ -26,7 +27,9 @@ class SubprocessBackend:
                   + "\n".join(f"{item.get('speaker', item.get('from', '消息'))}: {item.get('text', '')}"
                               for item in history)
                   + f"\n当前请求：{request.prompt}")
-        return {"prompt": prompt, "history": history}
+        session_id = str(uuid5(NAMESPACE_URL, f"futurework:{request.agent_id}:{request.scope_type}:{request.scope_id}"))
+        return {"prompt": prompt, "message": request.prompt, "history": history,
+                "scope_id": request.scope_id, "session_id": session_id}
 
     def _binary(self) -> str:
         name = self.profile.get("executable", {CODEX: "codex", OPENCLAW: "openclaw",
@@ -45,7 +48,7 @@ class SubprocessBackend:
 
     async def health(self) -> dict:
         binary = self._binary()
-        command = [binary, "config", "validate"] if self.kind == OPENCLAW else [binary, "--version"]
+        command = [binary, *(self.profile.get("health_arguments", ["config", "validate"] if self.kind == OPENCLAW else ["--version"]))]
         process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE,
                                                        stderr=asyncio.subprocess.PIPE, env=self._environment(binary))
         stdout, stderr = await asyncio.wait_for(process.communicate(), self.profile.get("health_timeout_seconds", 10))
@@ -57,7 +60,8 @@ class SubprocessBackend:
     async def run(self, request: AgentRequest) -> str:
         return (await self.run_detailed(request)).text
 
-    async def run_detailed(self, request: AgentRequest) -> AgentBackendResult:
+    async def run_detailed(self, request: AgentRequest,
+                           approval: Callable[[dict], Awaitable[bool]] | None = None) -> AgentBackendResult:
         """Return a bounded answer and complete captured CLI output for diagnosis."""
         binary = self._binary()
         transport_input = self.trace_input(request)
@@ -81,17 +85,20 @@ class SubprocessBackend:
                     command += ["-m", self.profile["model"]]
                 command.append(prompt)
             elif self.kind == OPENCLAW:
-                session = str(uuid4())
+                session = transport_input["session_id"]
                 command = [binary, "agent", "--local", "--json", "--session-id", session,
                            "--timeout", str(timeout), "--message", prompt]
                 if self.profile.get("openclaw_agent_id"):
                     command += ["--agent", self.profile["openclaw_agent_id"]]
             elif self.kind == CLAUDE_CODE:
-                mode = self.profile.get("permission_mode", "plan")
-                if mode not in {"plan", "default", "acceptEdits"}:
+                mode = self.profile.get("permission_mode", "dontAsk")
+                if mode not in {"plan", "dontAsk", "default", "acceptEdits"}:
                     raise ValueError("unsupported Claude Code permission mode")
                 command = [binary, "-p", "--output-format", "json",
                            "--permission-mode", mode, "--no-session-persistence", prompt]
+            elif self.kind == CLI:
+                values = {key: str(transport_input[key]) for key in ("prompt", "message", "scope_id", "session_id")}
+                command = [binary, *(self._expand_argument(arg, values) for arg in self.profile["arguments"])]
             else:
                 command = [binary, *self.profile.get("arguments", [])]
             process = await asyncio.create_subprocess_exec(*command, cwd=workdir, env=self._environment(binary),
@@ -101,8 +108,12 @@ class SubprocessBackend:
                                   "scope": {"type": request.scope_type, "id": request.scope_id},
                                   "message": request.prompt, "history": history}, ensure_ascii=False).encode() + b"\n"
             try:
-                stdout, stderr = await asyncio.wait_for(
-                    process.communicate(payload if self.kind == PROCESS else None), timeout)
+                if self.kind == PROCESS and self.profile.get("approval_protocol") == "jsonl-v1":
+                    stdout, stderr = await asyncio.wait_for(
+                        self._exchange_process(process, payload, approval), timeout)
+                else:
+                    stdout, stderr = await asyncio.wait_for(
+                        process.communicate(payload if self.kind == PROCESS else None), timeout)
             except asyncio.TimeoutError as error:
                 process.kill()
                 partial_stdout, partial_stderr = await process.communicate()
@@ -126,6 +137,18 @@ class SubprocessBackend:
                 raise AgentBackendError(f"{self.kind} failed (exit {process.returncode}): {detail}", transport_output)
             if self.kind == CODEX:
                 answer = result_file.read_text(encoding="utf-8") if result_file.exists() else ""
+            elif self.kind == CLI:
+                raw = stdout.decode(errors="replace").strip()
+                if self.profile.get("response_format", "text") == "json":
+                    try:
+                        value = json.loads(raw)
+                        for key in self.profile.get("response_path", "text").split("."):
+                            value = value[key]
+                        answer = value
+                    except (ValueError, TypeError, KeyError) as error:
+                        raise AgentBackendError("external CLI returned invalid JSON response", transport_output) from error
+                else:
+                    answer = raw
             else:
                 try:
                     raw = stdout.decode().strip()
@@ -149,3 +172,36 @@ class SubprocessBackend:
                 raise AgentBackendError(f"{self.kind} returned no answer", transport_output)
             return AgentBackendResult(answer.strip()[:self.profile.get("max_answer_chars", 50000)],
                                       {**transport_output, "answer": answer})
+
+    @staticmethod
+    def _expand_argument(argument: str, values: dict[str, str]) -> str:
+        """Substitute only known fields in one argv element, without a shell."""
+        for key, value in values.items():
+            argument = argument.replace("{" + key + "}", value)
+        return argument
+
+    async def _exchange_process(self, process, payload: bytes,
+                                approval: Callable[[dict], Awaitable[bool]] | None) -> tuple[bytes, bytes]:
+        """Exchange JSONL approval requests with a cooperative external Agent."""
+        process.stdin.write(payload)
+        await process.stdin.drain()
+        lines = []
+        stderr_task = asyncio.create_task(process.stderr.read())
+        while line := await process.stdout.readline():
+            lines.append(line)
+            try:
+                event = json.loads(line)
+            except ValueError as error:
+                raise AgentBackendError("external Agent emitted invalid JSONL", {"stdout": b"".join(lines).decode(errors="replace")}) from error
+            if event.get("type") != "approval_request":
+                continue
+            if not isinstance(event.get("id"), str) or not isinstance(event.get("description"), str):
+                raise AgentBackendError("external Agent approval request is incomplete", {"event": event})
+            permitted = await approval(event) if approval is not None else False
+            process.stdin.write((json.dumps({"type": "approval_decision", "id": event["id"],
+                                             "decision": "approve" if permitted else "reject"}) + "\n").encode())
+            await process.stdin.drain()
+        process.stdin.close()
+        stderr = await stderr_task
+        await process.wait()
+        return b"".join(lines), stderr

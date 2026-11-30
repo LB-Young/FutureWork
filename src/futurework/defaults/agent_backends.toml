@@ -10,8 +10,7 @@ environment = ["PATH", "HOME", "LANG", "TMPDIR"]
 
 [profiles.codex_local]
 executable = "codex"
-model = "gpt-6.2-sol"
-sandbox = "workspace-write"
+sandbox = "read-only"
 environment = ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]
 
 [profiles.openclaw_local]
@@ -20,5 +19,5 @@ environment = ["PATH", "HOME", "LANG", "TMPDIR"]
 
 [profiles.claude_code_local]
 executable = "claude"
-permission_mode = "acceptEdits"
+permission_mode = "dontAsk"
 environment = ["PATH", "HOME", "LANG", "TMPDIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]

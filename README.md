@@ -24,7 +24,7 @@ FutureWork 是一个可以在本机安装和运行的 Agent 团队应用。界�
 | 个人助理 | 小未与好友使用同一个 Agent loop。`delegate_task` 只向已有好友或群聊分派任务；创建好友用 `friend_create`，创建群聊用 `team_create`，两者调用前均需审批。简单问题由小未直接回答。 |
 | 对话执行入口 | Web、无页面 API、桌面 App 和 CLI 都进入相同的 `RunParams → TaskFactory → TaskRuntime` 链；TaskRuntime 按会话目标路由，不预先分类聊天/任务。 |
 | 对象调用链 | API 创建数据库、消息及配置服务，然后交给 `TaskRuntime`；`TaskRuntime` 一次性装配 `AgentRuntime`、`TeamRuntime`、工具审批和分派服务。API 通过其 `agent` 属性复用同一执行器。 |
-| Agent 好友 | 每位好友由独立 TOML 定义，拥有自己的能力、权限和私聊历史；可选内置模型、Codex、OpenClaw、JSONL 进程或 HTTP 执行后端。 |
+| Agent 好友 | 每位好友由独立 TOML 定义，拥有自己的职责、能力标签和私聊历史。原生好友使用 FutureWork 的模型与工具权限；外接好友使用 Codex、Claude Code、OpenClaw、通用 CLI、JSONL 进程或 HTTP 执行器，并由外接程序管理内部能力。 |
 | 初始成员 | 全新用户目录预置小未、小T、小V、Codex、OpenClaw、Claude Code 和一个「媒体群」；外部 CLI 好友的实际调用依赖本机安装、账户和配置健康。 |
 | 群聊 | `swarm` 模式由成员轮流响应；`controlled` 模式由小未逐次决定下一位成员；每位成员回复后，小未读取更新的群历史继续判断，最后向用户汇报。成员数和模型调用次数受群配置限制。群聊读取本群自己的历史。 |
 | 模型 | 支持 OpenAI 兼容文本接口、Anthropic Messages 接口，以及 Bamboo 风格的公司 HTTP 模型代理；预置多家云平台与本地部署示例。只有选中的模型才需要可用。 |
@@ -496,7 +496,7 @@ futurework api
 curl -H "Authorization: Bearer $FUTUREWORK_API_KEY" http://127.0.0.1:8000/api/v1/agents
 ```
 
-Codex、OpenClaw 和 Claude Code 已作为内置好友安装，默认执行目录是 `~/.FutureWork/workspace/`。首次安装后运行 `futurework doctor` 并请求 `GET /api/v1/agents/<id>/health` 检查执行器；健康检查只验证 CLI 和配置，不代表模型账号有余额。当前内置 Codex profile 的模型别名为 `gpt-6.2-sol`，可以在 `~/.FutureWork/agent_backends.toml` 覆盖 `model`；默认 `workspace-write` 沙箱只能写其配置工作目录。用户自建好友仍是在 `~/.FutureWork/agents/` 写同名 TOML，再在 `agent_backends.toml` 定义 profile。下面展示一个自建的只读 Codex profile：
+Codex、OpenClaw 和 Claude Code 已作为内置好友安装，默认执行目录是 `~/.FutureWork/workspace/`。首次安装后运行 `futurework doctor` 并请求 `GET /api/v1/agents/<id>/health` 检查执行器；健康检查只验证 CLI 和配置，不代表模型账号有余额。外接好友自己的模型、工具、Skill 和内部操作权限由外接程序管理，FutureWork 好友配置只保存身份、职责、能力标签和执行器 profile。网页不会向外接好友展示 FutureWork 原生模型／工具开关，修改外接连接参数时编辑 `~/.FutureWork/agent_backends.toml` 并重启。内置 Codex 默认使用 `read-only` 沙箱，Claude Code 默认使用 `dontAsk` 权限模式；它们的无交互 CLI 调用不会生成 FutureWork 内可审批的操作卡片。已有用户目录若仍保留旧版完全未改动的内置 profile，下一次初始化会把旧 Codex `workspace-write` 和 Claude Code `acceptEdits` 默认值迁移到上述设置；用户自行修改过的 profile 不会被覆盖。需要可写操作时，应使用本身支持审批回调的接入协议，或由用户在外接程序环境中明确配置其权限；不要把外接好友的 `tools = []` 理解为限制外部程序的工具权限。用户自建好友仍是在 `~/.FutureWork/agents/` 写同名 TOML，再在 `agent_backends.toml` 定义 profile。下面展示一个自建的只读 Codex profile：
 
 ```toml
 # ~/.FutureWork/agent_backends.toml
@@ -526,17 +526,50 @@ kind = "codex_cli"
 profile = "local_codex"
 ```
 
-OpenClaw 好友使用 `openclaw agent --local --json`，每次调用使用新的 OpenClaw session，FutureWork 只传当前私聊或群聊上下文，不加 `--deliver`，因此不会向外部聊天渠道发送结果。若 OpenClaw 使用 nvm 安装且启动进程的 Node 版本偏旧，执行器会优先使用 OpenClaw 可执行文件同目录的 Node；也可在 profile 填 `node_bin = "/绝对路径/node所在目录"`。本机 OpenClaw 配置和模型服务必须由 OpenClaw 自身验证通过。
+OpenClaw 好友使用 `openclaw agent --local --json`，同一好友的同一私聊或群聊作用域使用稳定的 OpenClaw session ID；不同作用域相互隔离。FutureWork 只传当前作用域上下文，不加 `--deliver`，因此不会向外部聊天渠道发送结果。若 OpenClaw 使用 nvm 安装且启动进程的 Node 版本偏旧，执行器会优先使用 OpenClaw 可执行文件同目录的 Node；也可在 profile 填 `node_bin = "/绝对路径/node所在目录"`。本机 OpenClaw 配置和模型服务必须由 OpenClaw 自身验证通过。
 
-Claude Code 好友使用本机 `claude -p --output-format json`，每次显式提供当前作用域上下文并关闭 Claude 会话持久化。默认 `acceptEdits` 模式只对配置的工作目录生效；其环境变量白名单包括 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_BASE_URL`。使用前通过 `claude auth status` 检查账号，再发送一个简短请求验证模型服务与余额。
+Claude Code 好友使用本机 `claude -p --output-format json`，每次显式提供当前作用域上下文并关闭 Claude 会话持久化。默认 `dontAsk` 模式不会自动接受需要确认的操作；其环境变量白名单包括 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_BASE_URL`。使用前通过 `claude auth status` 检查账号，再发送一个简短请求验证模型服务与余额。
 
-自编 Agent 可使用 `kind = "process"`：profile 填 `executable` 与 `arguments = ["/绝对路径/agent.py"]`。FutureWork 向标准输入写一行 JSON，包含 `protocol: futurework-agent-v1`、`agent_id`、`scope: {type,id}`、`message` 和当前会话的 `history`；进程从标准输出返回一行 `{"text":"回复内容"}`。HTTP Agent 使用 `kind = "http"`，profile 填固定的 `endpoint`，接收相同 JSON 并返回相同结构；明文 HTTP 仅允许环回地址，远端须使用 HTTPS。需要鉴权时填 `auth_env = "某环境变量名"`，请求会携带对应 Bearer 凭据。profile 可覆盖 `agent_backends.toml [defaults]` 中的超时、历史条数、输入和输出上限。Codex/OpenClaw/自编 Agent 都不会自动读取 FutureWork 的其他私聊或群聊历史，FutureWork 仅把当前作用域的有限历史传给它们。
+新增 OpenCode、Pi Agent 或其他提供无交互命令的完整 Agent 时，优先使用通用 `kind = "cli"`。它只执行配置的可执行文件及参数数组，不经过 shell，也不要求 FutureWork 理解该 Agent 的模型和内部工具。`arguments` 中可使用 `{prompt}`（职责和当前作用域历史组成的完整提示）、`{message}`（本次任务原文）、`{scope_id}` 和稳定的 `{session_id}`。输出为纯文本时省略 `response_format`；输出为 JSON 时填 `response_format = "json"` 及字段路径 `response_path`。不同 CLI 的具体子命令、无交互参数和会话参数由该 CLI 的版本决定，先运行其 `--help` 再填写。示例仅演示配置格式，参数应按实际安装版本调整：
 
-外部进程以当前操作系统用户身份运行，因此可访问该用户本来有权访问的文件和网络。FutureWork 当前能限制传给外部 Agent 的上下文、工作目录、执行时间和返回大小，**不能把这些配置当作操作系统级文件或网络隔离**。请只配置可信的本机程序，并使用 Codex 自带的沙箱选项或自行在容器中运行外部程序。OpenClaw 和通用进程后端内部工具调用不会进入 FutureWork 的逐工具审批层。
+```toml
+# ~/.FutureWork/agent_backends.toml
+[profiles.my_agent]
+executable = "/绝对路径/agent-cli"
+arguments = ["run", "--json", "{prompt}"]
+health_arguments = ["--version"]
+response_format = "json"
+response_path = "result.text"
+workdir = "/绝对路径/工作目录"
+timeout_seconds = 300
+```
+
+```toml
+# ~/.FutureWork/agents/my_agent.toml
+schema_version = 1
+id = "my_agent"
+name = "专业助手"
+role = "按其自身配置执行任务"
+kind = "friend"
+status = "active"
+[capabilities]
+"engineering.code" = 0.9
+[execution]
+kind = "cli"
+profile = "my_agent"
+```
+
+`kind = "cli"` 是一次性命令调用：FutureWork 可以传稳定会话 ID，但只有外接 CLI 自身支持会话参数时才会延续其内部状态。它不提供审批回传接口，因此不能在 FutureWork 里审批该 CLI 的内部动作。Grok 若作为模型 API 使用，应在 `models.toml` 中配置模型适配器；若运行在有命令行或 HTTP 服务的完整 Agent 中，再按外接好友接入。
+
+自编 Agent 可使用 `kind = "process"`：profile 填 `executable` 与 `arguments = ["/绝对路径/agent.py"]`。FutureWork 向标准输入写一行 JSON，包含 `protocol: futurework-agent-v1`、`agent_id`、`scope: {type,id}`、`message` 和当前会话的 `history`；进程从标准输出返回一行 `{"text":"回复内容"}`。若该进程需要由 FutureWork 展示并回传审批，在 profile 增加 `approval_protocol = "jsonl-v1"`。进程执行中可向标准输出写一行 `{"type":"approval_request","id":"本次操作ID","description":"要执行的具体操作","operation":"write","details":{"path":"目标路径"}}`，随后等待标准输入中的 `{"type":"approval_decision","id":"本次操作ID","decision":"approve"}` 或 `"reject"`。拒绝或超时都会返回 `reject`；进程必须自行停止该操作，不能把审批结果当作事后通知。审批卡出现在对应好友或群聊对话和待审批列表，原始请求及决定写入该作用域的 `external_calls.jsonl`。最终仍须输出一行 `{"text":"回复内容"}`。未声明 `approval_protocol` 的进程沿用单行应答协议，不会声称支持审批。
+
+HTTP Agent 使用 `kind = "http"`，profile 填固定的 `endpoint`，接收相同 JSON 并返回相同结构；明文 HTTP 仅允许环回地址，远端须使用 HTTPS。需要鉴权时填 `auth_env = "某环境变量名"`，请求会携带对应 Bearer 凭据。当前 HTTP 协议尚无审批回传；需要这项能力可通过上述 JSONL 进程桥接。profile 可覆盖 `agent_backends.toml [defaults]` 中的超时、历史条数、输入和输出上限。外接 Agent 只收到当前作用域的有限历史，不会自动读取 FutureWork 的其他私聊或群聊历史。
+
+外部进程以当前操作系统用户身份运行，因此可访问该用户本来有权访问的文件和网络。FutureWork 当前能限制传给外部 Agent 的上下文、工作目录、执行时间和返回大小，**不能把这些配置当作操作系统级文件或网络隔离**。请只配置可信的本机程序，并使用外接 Agent 自带的隔离设置或自行在容器中运行。Codex、Claude Code、OpenClaw、通用 CLI 与未开启审批协议的进程，其内部工具调用不会进入 FutureWork 的逐工具审批层；只有显式实现 JSONL 审批协议的进程可把请求交给 FutureWork。
 
 ## 页面与接口
 
-页面左侧可以折叠好友和群聊；中央是当前会话；右侧可查看最近消息、展开全部对话或筛选待审批。“待我审批”只切换筛选内容，右侧区域保持当前宽度；只有点击“展开／收起”才改变布局。打开小未或普通好友对话可以修改模型、工具和配置审批选项。小未的专属工具也会在抽屉中显示；高风险权限变化进入审批，批准后才生效。输入框中普通 Enter 发送，Shift+Enter 换行；输入法正在确认候选词的 Enter 只完成输入，不发送消息。也可点击发送按钮发送。发送后输入框立即清空，消息立即显示，仍可继续输入；即使长任务的 HTTP 响应中断，已保存的消息也不会自动回填到输入框。发送状态无法确认时，消息旁会显示重试按钮，重试沿用原消息 ID，避免重复创建任务。小未一旦创建委派任务，会在自己的对话中先发一条包含承接好友或群聊及任务入口的进度消息，任务完成后再给出结果。当前任务执行仍依赖正在运行的服务，请勿将这条进度消息理解为重启后自动续跑的保证。前端正式资源打包在 `src/futurework/web/`，`frontend/` 保存早期静态设计原型。
+页面左侧可以折叠好友和群聊；中央是当前会话；右侧可查看最近消息、展开全部对话或筛选待审批。“待我审批”只切换筛选内容，右侧区域保持当前宽度；只有点击“展开／收起”才改变布局。打开小未或原生好友对话可以修改 FutureWork 模型、工具和配置审批选项；外接好友的抽屉只说明连接方式，不展示无效的原生能力开关。小未的专属工具也会在抽屉中显示；高风险权限变化进入审批，批准后才生效。输入框中普通 Enter 发送，Shift+Enter 换行；输入法正在确认候选词的 Enter 只完成输入，不发送消息。也可点击发送按钮发送。发送后输入框立即清空，消息立即显示，仍可继续输入；即使长任务的 HTTP 响应中断，已保存的消息也不会自动回填到输入框。发送状态无法确认时，消息旁会显示重试按钮，重试沿用原消息 ID，避免重复创建任务。小未一旦创建委派任务，会在自己的对话中先发一条包含承接好友或群聊及任务入口的进度消息，任务完成后再给出结果。当前任务执行仍依赖正在运行的服务，请勿将这条进度消息理解为重启后自动续跑的保证。前端正式资源打包在 `src/futurework/web/`，`frontend/` 保存早期静态设计原型。
 
 主要接口都以 `/api/v1` 开头：
 

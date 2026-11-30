@@ -59,6 +59,26 @@ def ensure_home(override: str | Path | None = None) -> Path:
         target = home / source.name
         if not target.exists():
             target.write_bytes(source.read_bytes())
+    # Migrate only the exact bundled legacy profiles; preserve user-customized execution policy.
+    backends_file = home / "agent_backends.toml"
+    backends_doc = tomlkit.parse(backends_file.read_text(encoding="utf-8"))
+    profiles = backends_doc.get("profiles", {})
+    codex_legacy = {"executable": "codex", "model": "gpt-6.2-sol", "sandbox": "workspace-write",
+                    "environment": ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]}
+    claude_legacy = {"executable": "claude", "permission_mode": "acceptEdits",
+                     "environment": ["PATH", "HOME", "LANG", "TMPDIR", "ANTHROPIC_API_KEY",
+                                     "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]}
+    migrated = False
+    if "codex_local" in profiles and dict(profiles["codex_local"]) == codex_legacy:
+        del profiles["codex_local"]["model"]
+        profiles["codex_local"]["sandbox"] = "read-only"
+        migrated = True
+    if "claude_code_local" in profiles and dict(profiles["claude_code_local"]) == claude_legacy:
+        profiles["claude_code_local"]["permission_mode"] = "dontAsk"
+        migrated = True
+    if migrated:
+        from futurework.abilities.tools.management import atomic_text
+        atomic_text(backends_file, tomlkit.dumps(backends_doc))
     # Add known limits to old installations without changing chosen models or user limits.
     models_file = home / "models.toml"
     bundled_models = tomlkit.parse(resource_root.joinpath("models.toml").read_text(encoding="utf-8"))
