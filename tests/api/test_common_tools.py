@@ -34,7 +34,7 @@ def test_skill_load_requires_agent_enablement(tmp_path):
     skill = home / "skills" / "outline"
     skill.mkdir()
     (skill / "SKILL.md").write_text("先写提纲", encoding="utf-8")
-    agent = home / "agents" / "research.toml"
+    agent = home / "abilities" / "friends" / "research.toml"
     agent.write_text(agent.read_text() + '\n[extensions]\nskills = ["outline"]\n')
     config = load_config(home)
     granted = ["skill_load"]

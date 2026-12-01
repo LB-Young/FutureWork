@@ -1,6 +1,6 @@
 # 外部 Agent 接入 FutureWork：配置手册
 
-这份手册适用于已经独立运行、自己管理模型、工具和 Skill 的 Agent 程序。接入后，它会作为 FutureWork 的一个好友出现：用户可以私聊它，小未可以向它分派任务，也可以把它加入群聊。接入一个新的 CLI 或兼容现有协议的 Agent，通常只需在 `~/.FutureWork/` 下写 TOML，无需修改 FutureWork 的 Python 代码。
+这份手册适用于已经独立运行、自己管理模型、工具和 Skill 的 Agent 程序。接入后，它会作为 FutureWork 的一个好友出现：用户可以私聊它，小未可以向它分派任务，也可以把它加入群聊。接入一个新的 CLI 或兼容现有协议的 Agent，通常只需在 `~/.FutureWork/abilities/friends/` 写好友 TOML、在 `~/.FutureWork/agent_backends.toml` 写执行器 profile，无需修改 FutureWork 的 Python 代码。
 
 以下示例中的 `sample_agent`、命令和路径都是占位值。先核对目标程序的实际命令行或服务协议，再替换示例。OpenCode、Hermes Agent 等均按同一方法判断和配置，不需要各自的专属 FutureWork 执行器。
 
@@ -30,11 +30,11 @@ command -v <agent命令>
 3. 它是否能接收工作目录、超时或会话 ID；不能接收的字段不要放进命令参数。
 4. 它需要哪些环境变量；模型账户和内部工具权限先在该程序自身配置好。
 
-运行 `futurework init` 后，确认 `~/.FutureWork/agents/`、`~/.FutureWork/agent_backends.toml` 和 `~/.FutureWork/workspace/` 已存在。可通过 `futurework --home /另一个目录 init` 使用独立的测试用户目录。`workdir` 必须是**已存在**的目录；路径建议使用绝对路径。
+运行 `futurework init` 后，确认 `~/.FutureWork/abilities/friends/`、`~/.FutureWork/agent_backends.toml` 和 `~/.FutureWork/workspace/` 已存在。`~/.FutureWork/agents/` 只放小未的 `assistant.toml` 与 `assistant.md`，不放其他好友。可通过 `futurework --home /另一个目录 init` 使用独立的测试用户目录。`workdir` 必须是**已存在**的目录；路径建议使用绝对路径。
 
 ## 3. 创建好友 TOML
 
-新建 `~/.FutureWork/agents/sample_agent.toml`：
+新建 `~/.FutureWork/abilities/friends/sample_agent.toml`：
 
 ```toml
 schema_version = 1
@@ -163,13 +163,13 @@ futurework chat --conversation sample_agent --message "请用一句话介绍你�
 curl http://127.0.0.1:8000/api/v1/agents/sample_agent/health
 ```
 
-健康检查通过后，再发送真实聊天请求；健康检查只验证程序或接口可达，不验证模型账号、工具或最终答复。确认左侧出现新好友、其对话显示用户消息和答复，再让小未给它分派一个小任务。若要放入群聊，在 `~/.FutureWork/teams/<群ID>.toml` 的 `members` 数组中加入好友 ID，并重启服务。群成员执行仍由群聊 runtime 调用同一个外接执行器。
+健康检查通过后，再发送真实聊天请求；健康检查只验证程序或接口可达，不验证模型账号、工具或最终答复。确认左侧出现新好友、其对话显示用户消息和答复，再让小未给它分派一个小任务。若要放入群聊，在 `~/.FutureWork/abilities/teams/<群ID>.toml` 的 `members` 数组中加入好友 ID，并重启服务。群成员执行仍由群聊 runtime 调用同一个外接执行器。
 
 ## 7. 常见失败与排查
 
 | 现象 | 检查位置 |
 | --- | --- |
-| 启动时报未知 profile 或好友 ID | `agents/<id>.toml` 的文件名、`id`、`[execution].profile` 与 `agent_backends.toml` 的 `[profiles.<名字>]` 是否一致 |
+| 启动时报未知 profile 或好友 ID | `abilities/friends/<id>.toml` 的文件名、`id`、`[execution].profile` 与 `agent_backends.toml` 的 `[profiles.<名字>]` 是否一致 |
 | `doctor` 报可执行文件不可用 | `executable` 的绝对路径、执行权限、启动 FutureWork 时的 PATH |
 | 健康检查成功，但对话失败 | 直接运行目标 CLI 的一次性任务；检查模型账号、`arguments`、`workdir` 和 `environment` |
 | JSON 解析失败或回复为空 | 检查真实标准输出是否为单个 JSON，以及 `response_path`、`response_item_path`、`response_fallback_path` |
@@ -182,7 +182,7 @@ curl http://127.0.0.1:8000/api/v1/agents/sample_agent/health
 ## 8. 最小接入清单
 
 1. 目标程序本身能完成一次任务，并确定其输入和输出形式。
-2. `agents/<id>.toml` 声明好友身份、职责、能力和 `[execution]`。
+2. `abilities/friends/<id>.toml` 声明好友身份、职责、能力和 `[execution]`。
 3. `agent_backends.toml` 声明同名 profile 的实际命令或服务协议。
 4. 重启 FutureWork，运行健康检查与真实的一轮聊天。
 5. 需要审批回传时，使用支持等待决定的 `process` JSONL 协议；普通 CLI 的内部权限仍在目标程序自身配置。

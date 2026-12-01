@@ -46,15 +46,14 @@ class MemoryStore:
 
     def profile_path(self, scope: ScopeKey) -> Path:
         """Keep long-term identity beside the matching TOML definition."""
-        category = "teams" if scope.kind == TEAM else "agents"
-        custom = self.home / "abilities" / ("teams" if scope.kind == TEAM else "friends") / f"{scope.id}.toml"
-        if custom.is_file():
-            return custom.with_suffix(".md")
-        return self.home / category / f"{scope.id}.md"
+        if scope.kind == ASSISTANT:
+            return self.home / "agents" / "assistant.md"
+        category = "teams" if scope.kind == TEAM else "friends"
+        return self.home / "abilities" / category / f"{scope.id}.md"
 
     def ensure_profiles(self) -> None:
         """Create missing identity Markdown without replacing user edits."""
-        for category, kind in (("agents", "agent"), ("teams", "group"),
+        for category, kind in (("agents", "agent"),
                                ("abilities/friends", "agent"), ("abilities/teams", "group")):
             for path in sorted((self.home / category).glob("*.toml")):
                 scope = ScopeKey("assistant" if path.stem == "assistant" else kind, path.stem)
@@ -210,7 +209,7 @@ class MemoryStore:
         """Load only the selected scope's experiences plus allowed identity files."""
         sections = []
         if actor_id == "assistant":
-            for category in ("agents", "teams", "abilities/friends", "abilities/teams"):
+            for category in ("agents", "abilities/friends", "abilities/teams"):
                 for profile in sorted((self.home / category).glob("*.md")):
                     if not profile.with_suffix(".toml").is_file():
                         continue

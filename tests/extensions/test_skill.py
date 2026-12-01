@@ -16,7 +16,7 @@ def test_user_skill_is_scoped_to_enabled_agent(tmp_path, monkeypatch):
     skill_dir = home / "skills" / "brief"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text("先列出证据，再写结论。")
-    agent_file = home / "agents" / "research.toml"
+    agent_file = home / "abilities" / "friends" / "research.toml"
     agent_file.write_text(agent_file.read_text() + '\n[extensions]\nskills = ["brief"]\n')
     config = load_config(home)
     assert "skill_create" in config["tool_execution"]["require_approval_for"]

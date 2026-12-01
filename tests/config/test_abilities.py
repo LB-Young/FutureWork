@@ -23,8 +23,10 @@ def test_new_home_installs_multimedia_and_user_ability_directories(tmp_path):
     home = ensure_home(tmp_path / "home")
     config = load_config(home)
     assert {item["id"] for item in config["agents"]["seed"]} == {"image", "video", "codex", "openclaw", "claude_code"}
-    assert {path.stem for path in (home / "agents").glob("*.toml")} == {"assistant", "image", "video", "codex", "openclaw", "claude_code"}
-    assert {path.stem for path in (home / "teams").glob("*.toml")} == {"multimedia"}
+    assert {path.stem for path in (home / "agents").glob("*.toml")} == {"assistant"}
+    assert {path.stem for path in (home / "abilities" / "friends").glob("*.toml")} == {"image", "video", "codex", "openclaw", "claude_code"}
+    assert {path.stem for path in (home / "abilities" / "teams").glob("*.toml")} == {"multimedia"}
+    assert not (home / "teams").exists()
     bootstrap = TestClient(create_app(home)).get("/api/v1/bootstrap").json()
     assert {agent["name"] for agent in bootstrap["agents"]} == {"小T", "小V", "Codex", "OpenClaw", "Claude Code"}
     assert [group["name"] for group in bootstrap["groups"]] == ["媒体群"]

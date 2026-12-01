@@ -158,7 +158,7 @@ context_window = 40960
 id = "ollama_local"
 ```
 
-如果希望**新建 Agent 的默认模型**是 Ollama，把 `~/.FutureWork/app.toml` 中的 `[model] default_model` 改为 `ollama_local`。已有好友不会跟着改变；请逐个修改 `~/.FutureWork/agents/<好友ID>.toml` 的 `[model] id`，或者在页面为好友改模型。检查配置并重启：
+如果希望**新建 Agent 的默认模型**是 Ollama，把 `~/.FutureWork/app.toml` 中的 `[model] default_model` 改为 `ollama_local`。已有好友不会跟着改变；请逐个修改 `~/.FutureWork/abilities/friends/<好友ID>.toml` 的 `[model] id`，或者在页面为好友改模型。检查配置并重启：
 
 ```bash
 futurework doctor
@@ -303,7 +303,7 @@ futurework serve
 
 ## Agent 好友和群聊
 
-小未由 `~/.FutureWork/agents/assistant.toml` 定义，其余好友分别由 `agents/<ID>.toml` 定义。文件名必须与配置中的 `id` 一致；例如 `research.toml` 中必须有 `id = "research"`。一个简化的好友配置：
+小未由 `~/.FutureWork/agents/assistant.toml` 定义，其余内置和自建好友统一由 `~/.FutureWork/abilities/friends/<ID>.toml` 定义。文件名必须与配置中的 `id` 一致；例如 `research.toml` 中必须有 `id = "research"`。一个简化的好友配置：
 
 ```toml
 schema_version = 1
@@ -323,7 +323,7 @@ id = "ollama_local"
 
 用户在小未的聊天区发消息后，小未先进入与其他好友相同的 Agent loop。需要委派时，先调用 `team_directory`，以任务描述查询好友和群聊候选，再根据结果中的职责、能力、群成员与分数选择目标，调用 `delegate_task` 并明确传入 `target_kind` 和 `target_id`。分派成功后，小未会先在自己的对话中汇报进度，并以“小未”的身份向目标好友或群聊发送一条带任务 ID 的任务消息；目标对话框会先显示这条任务，再显示好友或群成员的回复。好友执行器收到的任务内容与该消息一致，记录也会进入对应作用域的 JSONL 历史。分数只提供候选顺序，不代表模型、工具或外部执行器已可用。`delegate_task` 仍兼容旧的 `auto` 模式：它按 `app.toml` 中的 `[[planner.rules]]` 关键词形成步骤，再依据好友能力分值和 `[matching]` 阈值选择好友；这个兼容模式不会自动选择群聊。缺少合适好友时只返回缺失能力和建议配置，**不会暗中创建**。小未应先用 `friend_create` 创建并配置好友，再重新查询和分派。需要新群聊时，用 `team_create` 指定已有好友 ID 和 `controlled` 或 `swarm` 模式，之后再分派。创建工具调用会显示审批，批准后才写配置。简单问题可以直接回答，不产生分派任务。
 
-创建好友时可以指定 `name`、`role`、已配置的 `model` 别名、`tools` 列表、`skills` 列表和能力熟练度映射 `capabilities`；创建结果会写入 `~/.FutureWork/agents/<ID>.toml`，Skill 写入同一文件的 `[extensions] skills`。例如调用 `POST /api/v1/agents` 时提交：
+创建好友时可以指定 `name`、`role`、已配置的 `model` 别名、`tools` 列表、`skills` 列表和能力熟练度映射 `capabilities`；创建结果会写入 `~/.FutureWork/abilities/friends/<ID>.toml`，Skill 写入同一文件的 `[extensions] skills`。例如调用 `POST /api/v1/agents` 时提交：
 
 ```json
 {"name":"本地研究员","role":"竞品研究","model":"ollama_qwen3","tools":["read","grep"],"skills":[],"capabilities":{"analysis.competitor":0.9}}
@@ -331,7 +331,7 @@ id = "ollama_local"
 
 群聊可通过 `POST /api/v1/groups` 提交 `{"name":"研究群","member_ids":["好友ID"],"mode":"swarm"}`。`friend_create` 和 `team_create` 使用同一创建服务和配置校验；前者不能使用未在 `models.toml` 配置的模型或未安装的 Skill，后者只能选择已有且可用的好友。
 
-每个群由 `~/.FutureWork/teams/<ID>.toml` 定义。群成员填写 Agent ID，不复制成员的模型或工具配置。`swarm` 没有中控；`controlled` 的 `[controller] agent_id` 必须是 `assistant`。示例：
+每个群由 `~/.FutureWork/abilities/teams/<ID>.toml` 定义。群成员填写 Agent ID，不复制成员的模型或工具配置。`swarm` 没有中控；`controlled` 的 `[controller] agent_id` 必须是 `assistant`。示例：
 
 ```toml
 schema_version = 1
@@ -434,9 +434,11 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 ├── app.toml                 # 服务、模型、规划、权限和工具运行参数
 ├── models.toml              # 平台实例与模型别名
 ├── user.md                  # 空白起始、最多 500 字的共享用户画像
-├── agents/                 # assistant.toml/assistant.md，以及每位好友的 <id>.toml/<id>.md
-├── teams/                  # 每个群聊的 <id>.toml/<id>.md
-├── abilities/              # 用户自建能力：tools、skills、mcp、workflows、friends、teams
+├── agents/                 # 仅 assistant.toml 与 assistant.md
+├── abilities/              # 内置及用户自建能力
+│   ├── friends/            # 内置和自建好友的 <id>.toml/<id>.md
+│   ├── teams/              # 内置和自建群聊的 <id>.toml/<id>.md
+│   └── tools/skills/mcp/workflows/  # 用户扩展能力
 ├── skills/                 # 人工安装的 Skill
 ├── workflows/              # 预留的 Workflow 定义
 ├── mcp/                    # 预留的 MCP 连接定义
@@ -452,9 +454,9 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 
 首次初始化也会写入其他配置文件，例如 `tools.toml`、`matching.toml`、`planner.toml`、`runtime.toml`、`context.toml`、`extensions.toml`。它们中部分字段仍用于目标架构或后续扩展，不能仅凭目录存在判断功能已经完成。初始化时在用户目录生成的子目录说明文件是**用户本地文件**；仓库 GitHub 只跟踪根目录这一份 `README.md`。
 
-默认目录名从旧版 `~/.futurework` 改为 `~/.FutureWork`。第一次执行 `futurework init` 或 `futurework serve` 时，如果新目录不存在且旧目录存在，会先复制旧目录（保留旧目录作为备份），再补齐缺失的内置配置。使用 `FUTUREWORK_HOME` 或 `--home` 时只作用于指定路径。`pip install -e .` 安装包和命令本身不会运行初始化钩子；安装后执行一次 `futurework init` 即可创建数据目录。`abilities/friends/*.toml`、`abilities/teams/*.toml` 可供用户新增好友与群配置，ID 不得与顶层 `agents/`、`teams/` 重复；修改后重启服务生效。
+默认目录名从旧版 `~/.futurework` 改为 `~/.FutureWork`。第一次执行 `futurework init` 或 `futurework serve` 时，如果新目录不存在且旧目录存在，会先复制旧目录（保留旧目录作为备份），再补齐缺失的内置配置。使用 `FUTUREWORK_HOME` 或 `--home` 时只作用于指定路径。`pip install -e .` 安装包和命令本身不会运行初始化钩子；安装后执行一次 `futurework init` 即可创建数据目录。旧版 `agents/` 中除 assistant 外的配置与 Markdown、旧版 `teams/` 中的群聊文件会在初始化时移入 `abilities/friends/`、`abilities/teams/`；若目标存在不同内容，初始化报错并保留原文件，避免覆盖。迁移后删除旧 `teams/` 目录。修改配置后重启服务生效。
 
-首次初始化会从 TOML 生成缺失的 `agents/<id>.md`、`teams/<id>.md` 人物或群聊长期介绍，包含角色、性格或协作职责等初始内容；以后可直接编辑 Markdown，程序不会覆盖。小未的介绍在 `agents/assistant.md`。小未每次调用模型时加载所有 Agent 和群聊的介绍全文；目前自动分派的 Agent 排名仍由能力分值规则决定。她在个人私聊中只读取自己的经验，在群中控时只读取当前群的经验。好友私聊只读取该好友的经验，群成员只读取该群的经验和自己的角色介绍，不能自动读取私聊经验。
+首次初始化会从 TOML 生成缺失的 `abilities/friends/<id>.md`、`abilities/teams/<id>.md` 人物或群聊长期介绍，包含角色、性格或协作职责等初始内容；以后可直接编辑 Markdown，程序不会覆盖。小未的介绍在 `agents/assistant.md`。小未每次调用模型时加载所有 Agent 和群聊的介绍全文；目前自动分派的 Agent 排名仍由能力分值规则决定。她在个人私聊中只读取自己的经验，在群中控时只读取当前群的经验。好友私聊只读取该好友的经验，群成员只读取该群的经验和自己的角色介绍，不能自动读取私聊经验。
 
 `messages.jsonl` 保存 SQLite 已提交消息的完整原文、发送者、时间、消息 ID 和关联任务/审批 ID；群聊日志保留每个发言人的名字。Markdown 经验由当前版本按用户请求和 Agent 回复自动提取若干行，写入 `experiences.md` 或群聊的主题/参与者文件，并以 `source` 标记关联原消息；它是可编辑的简要记录，不是模型生成的深度反思。`overview.md` 索引群聊处理过的话题，主题目录的 `index.md` 索引参与者经验。启动时会补齐数据库中尚未镜像的消息，重复启动不会重复追加。`context.toml` 的 `[memory]` 表控制经验提取行数、长度、主题名长度和注入提示词的经验长度；原始 JSONL 不截断。介绍 Markdown 全文会进入小未提示词，维护时应控制其篇幅。
 
@@ -499,7 +501,7 @@ futurework api
 curl -H "Authorization: Bearer $FUTUREWORK_API_KEY" http://127.0.0.1:8000/api/v1/agents
 ```
 
-Codex、OpenClaw 和 Claude Code 已作为内置好友安装，默认执行目录是 `~/.FutureWork/workspace/`。三者现在与自行接入的 OpenCode、Pi Agent 使用同一个 `kind = "cli"` 执行器；执行代码不按产品名称分支。每位好友的身份、职责和执行器引用在 `~/.FutureWork/agents/<id>.toml`，实际命令、参数、结果解析、健康检查和环境白名单在 `~/.FutureWork/agent_backends.toml`。只改这些 TOML 即可调整或添加本机 CLI 好友，改完重启服务。外接程序自行管理模型、工具、Skill 和内部操作权限；网页不会显示对它们无效的 FutureWork 原生能力开关。首次安装后运行 `futurework doctor` 或请求 `GET /api/v1/agents/<id>/health` 检查执行器；健康检查只验证命令和配置，不代表模型账户可用。
+Codex、OpenClaw 和 Claude Code 已作为内置好友安装，默认执行目录是 `~/.FutureWork/workspace/`。三者现在与自行接入的 OpenCode、Pi Agent 使用同一个 `kind = "cli"` 执行器；执行代码不按产品名称分支。每位好友的身份、职责和执行器引用在 `~/.FutureWork/abilities/friends/<id>.toml`，实际命令、参数、结果解析、健康检查和环境白名单在 `~/.FutureWork/agent_backends.toml`。只改这些 TOML 即可调整或添加本机 CLI 好友，改完重启服务。外接程序自行管理模型、工具、Skill 和内部操作权限；网页不会显示对它们无效的 FutureWork 原生能力开关。首次安装后运行 `futurework doctor` 或请求 `GET /api/v1/agents/<id>/health` 检查执行器；健康检查只验证命令和配置，不代表模型账户可用。
 
 默认 Codex 命令使用 `read-only` 沙箱，Claude Code 使用 `dontAsk` 权限模式。旧用户目录里未修改的默认 profile 会在初始化时更新为新的配置形式，旧好友的执行类型会转换为 `cli`；自定义的旧参数会迁移进 `arguments`，以便直接看到实际调用命令。CLI 本身没有 FutureWork 审批回传协议，因此如需可写操作，应在外接 CLI 自身的权限设置中明确配置，或用支持审批回调的进程桥接。外接好友 TOML 中的 `tools = []` 不是外接程序的权限限制。下面是一个单独配置的 Codex 好友：
 
@@ -519,7 +521,7 @@ environment = ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]
 ```
 
 ```toml
-# ~/.FutureWork/agents/coder.toml
+# ~/.FutureWork/abilities/friends/coder.toml
 schema_version = 1
 id = "coder"
 name = "代码助手"
@@ -552,7 +554,7 @@ timeout_seconds = 300
 ```
 
 ```toml
-# ~/.FutureWork/agents/my_agent.toml
+# ~/.FutureWork/abilities/friends/my_agent.toml
 schema_version = 1
 id = "my_agent"
 name = "专业助手"

@@ -58,7 +58,7 @@ supports_tools = true
     assert friend_a.status_code == friend_b.status_code == 201
     assert friend_a.json()["model"] == "ollama_second"
     assert friend_b.json()["model"] == "vllm_second"
-    with (home / "agents" / f"{friend_a.json()['id']}.toml").open("rb") as source:
+    with (home / "abilities" / "friends" / f"{friend_a.json()['id']}.toml").open("rb") as source:
         assert tomllib.load(source)["extensions"]["skills"] == ["skill-creator"]
     gateway = ModelGateway(app.state.config)
     assert gateway.client_for("ollama_second").provider["base_url"].endswith(":11435/v1")
@@ -102,7 +102,7 @@ def test_creation_tools_are_separate_from_delegation(tmp_path):
     assert team.success
     team_id = json.loads(team.content)["id"]
     assert database.group(team_id)["members"] == [friend_id]
-    with (home / "teams" / f"{team_id}.toml").open("rb") as source:
+    with (home / "abilities" / "teams" / f"{team_id}.toml").open("rb") as source:
         assert tomllib.load(source)["mode"] == "swarm"
     other = ToolRegistry("image", ["friend_create"], config,
                          scope=ScopeKey("agent", "image"), agent_service=agent_service)

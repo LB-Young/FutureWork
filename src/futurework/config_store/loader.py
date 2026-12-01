@@ -105,12 +105,10 @@ def load_user_config(home: Path) -> dict:
         "tools", "matching", "planner", "runtime", "context", "extensions"
     )}
     agents = read_definitions(home / "agents")
-    teams = read_definitions(home / "teams")
-    for category, definitions in (("friends", agents), ("teams", teams)):
-        for item_id, item in read_definitions(home / "abilities" / category).items():
-            if item_id in definitions:
-                raise ValueError(f"Duplicate {category} ID across legacy and abilities directories: {item_id}")
-            definitions[item_id] = item
+    if set(agents) != {ASSISTANT}:
+        raise ValueError("agents/ 只能包含 assistant.toml；好友定义应放在 abilities/friends/")
+    agents.update(read_definitions(home / "abilities" / "friends"))
+    teams = read_definitions(home / "abilities" / "teams")
     if ASSISTANT not in agents:
         raise ValueError(f"Missing required Agent: {home / 'agents' / 'assistant.toml'}")
     if set(agents) & set(teams):

@@ -12,7 +12,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def sample_home(path: Path) -> Path:
     """Prepare user-owned examples without changing package defaults."""
     home = ensure_home(path)
-    for category, target in (("sample_agents", "agents"), ("sample_teams", "teams")):
+    for category, target in (("sample_agents", "abilities/friends"), ("sample_teams", "abilities/teams")):
         for source in (FIXTURES / category).glob("*.toml"):
             destination = home / target / source.name
             if not destination.exists():

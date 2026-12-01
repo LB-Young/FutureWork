@@ -49,7 +49,7 @@ def test_assistant_dispatch_and_agent_file_survive_restart(tmp_path, monkeypatch
     task = client.get(f"/api/v1/tasks/{response.json()['task_id']}").json()
     assert task["status"] == "completed"
     created = created_response.json()
-    with (home / "agents" / f"{created['id']}.toml").open("rb") as source:
+    with (home / "abilities" / "friends" / f"{created['id']}.toml").open("rb") as source:
         assert tomllib.load(source)["model"]["id"] == "default_fast"
     assert any(item["id"] == created["id"] for item in TestClient(create_app(home)).get("/api/v1/agents").json())
 
@@ -220,7 +220,7 @@ def test_approval_updates_agent_toml(tmp_path):
     assert pending.json()["status"] == "pending_approval"
     decision = client.post(f"/api/v1/approvals/{pending.json()['approval_id']}/decision", json={"decision": "approve"})
     assert decision.status_code == 200
-    with (home / "agents" / "code.toml").open("rb") as source:
+    with (home / "abilities" / "friends" / "code.toml").open("rb") as source:
         assert tomllib.load(source)["tools"] == ["write"]
 
 
@@ -266,7 +266,7 @@ def test_manual_agent_edit_reloads_without_mixing_private_chats(tmp_path, monkey
     first = TestClient(create_app(home))
     assert send(first, "research", "只告诉知知的秘密").status_code == 202
     assert first.get("/api/v1/conversations/code/messages").json() == []
-    path = home / "agents" / "research.toml"
+    path = home / "abilities" / "friends" / "research.toml"
     path.write_text(path.read_text().replace('role = "研究与洞察"', 'role = "专项研究"'))
     restarted = TestClient(create_app(home))
     assert restarted.get("/api/v1/agents/research").json()["role"] == "专项研究"

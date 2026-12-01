@@ -23,12 +23,14 @@ def test_home_is_initialized_and_manual_config_survives(tmp_path):
     assert "用户配置和运行数据" in (home / "README.md").read_text()
     assert (home / "agents" / "assistant.toml").is_file()
     assert (home / "agents" / "assistant.md").is_file()
-    assert (home / "agents" / "research.md").is_file()
-    assert (home / "teams" / "launch.md").is_file()
+    assert {path.stem for path in (home / "agents").glob("*.toml")} == {"assistant"}
+    assert not (home / "teams").exists()
+    assert (home / "abilities" / "friends" / "research.md").is_file()
+    assert (home / "abilities" / "teams" / "launch.md").is_file()
     assert (home / "memory" / "assistant" / "messages.jsonl").is_file()
     assert (home / "memory" / "agents" / "research" / "README.md").is_file()
     assert validate_home(home)["teams"]["ideas"]["mode"] == "swarm"
-    manual = home / "agents" / "research.toml"
+    manual = home / "abilities" / "friends" / "research.toml"
     manual.write_text(manual.read_text().replace('name = "知知"', 'name = "我的研究员"'))
     ensure_home(home)
     assert 'name = "我的研究员"' in manual.read_text()
@@ -38,6 +40,46 @@ def test_api_shell_reads_the_selected_home(tmp_path):
     home = ensure_home(tmp_path / "api-home")
     response = TestClient(create_app(home)).get("/api/v1/health")
     assert response.json() == {"status": "ok", "model_provider": "registry"}
+
+
+def test_existing_friend_and_team_configs_move_with_profiles(tmp_path):
+    home = ensure_home(tmp_path / "legacy-home")
+    old_team_dir = home / "teams"
+    old_team_dir.mkdir()
+    files = {
+        home / "agents" / "custom.toml": 'id = "custom"\nname = "自定义"\nrole = "研究"\n[model]\nid = "default_fast"\n',
+        home / "agents" / "custom.md": "# 我写的人物长期记忆\n",
+        old_team_dir / "custom_group.toml": 'id = "custom_group"\nname = "自定义群"\nmode = "swarm"\nmembers = ["custom"]\n',
+        old_team_dir / "custom_group.md": "# 我写的群长期记忆\n",
+    }
+    for path, content in files.items():
+        path.write_text(content, encoding="utf-8")
+    ensure_home(home)
+    assert {path.stem for path in (home / "agents").glob("*.toml")} == {"assistant"}
+    assert not old_team_dir.exists()
+    for source, content in files.items():
+        target = home / "abilities" / ("friends" if source.parent.name == "agents" else "teams") / source.name
+        assert not source.exists()
+        assert target.read_text(encoding="utf-8") == content
+    assert {"custom", "custom_group"}.issubset(
+        set(validate_home(home)["agents"]) | set(validate_home(home)["teams"]))
+
+
+def test_migration_rejects_conflicts_before_moving_any_files(tmp_path):
+    home = ensure_home(tmp_path / "conflict-home")
+    old_friend = home / "agents" / "custom.toml"
+    old_friend.write_text('id = "custom"\nname = "旧版本"\n', encoding="utf-8")
+    old_team_dir = home / "teams"
+    old_team_dir.mkdir()
+    old_team = old_team_dir / "custom_group.toml"
+    old_team.write_text('id = "custom_group"\nname = "旧群"\n', encoding="utf-8")
+    new_team = home / "abilities" / "teams" / "custom_group.toml"
+    new_team.write_text('id = "custom_group"\nname = "不同内容"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="不同内容"):
+        ensure_home(home)
+    assert old_friend.is_file()
+    assert old_team.is_file()
+    assert new_team.read_text(encoding="utf-8").endswith('"不同内容"\n')
 
 
 def test_old_assistant_skill_reference_is_migrated_without_replacing_custom_tools(tmp_path):

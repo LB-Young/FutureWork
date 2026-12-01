@@ -41,7 +41,7 @@ def configured_home(tmp_path):
         'timeout_seconds = 10\n',
         encoding="utf-8",
     )
-    (home / "agents" / "external.toml").write_text(
+    (home / "abilities" / "friends" / "external.toml").write_text(
         'schema_version = 1\nid = "external"\nname = "外部伙伴"\n'
         'role = "完成指定请求"\nkind = "friend"\nstatus = "active"\n'
         '[capabilities]\n"coding.review" = 0.9\n'
@@ -59,7 +59,7 @@ def test_legacy_bundled_external_profiles_migrate_to_cli_toml(tmp_path):
         '[profiles.openclaw_local]\nexecutable = "openclaw"\n'
         '[profiles.claude_code_local]\nexecutable = "claude"\npermission_mode = "acceptEdits"\n',
         encoding="utf-8")
-    friend = home / "agents" / "codex.toml"
+    friend = home / "abilities" / "friends" / "codex.toml"
     friend.write_text(friend.read_text(encoding="utf-8").replace('kind = "cli"', 'kind = "codex_cli"'),
                       encoding="utf-8")
     ensure_home(home)
@@ -154,7 +154,7 @@ def test_headless_api_requires_key_and_uses_same_runtime(tmp_path, monkeypatch):
 
 def test_process_friend_uses_group_scope(tmp_path):
     home = configured_home(tmp_path)
-    group = home / "teams" / "external_team.toml"
+    group = home / "abilities" / "teams" / "external_team.toml"
     group.write_text('schema_version = 1\nid = "external_team"\nname = "外部群"\n'
                      'mode = "swarm"\nmembers = ["external"]\n', encoding="utf-8")
     client = TestClient(create_web_app(home))
@@ -210,7 +210,7 @@ def test_configured_cli_friend_uses_argv_and_json_response(tmp_path):
         '[profiles.custom]\nexecutable = "' + sys.executable + '"\n'
         'arguments = ["' + str(script) + '", "{message}"]\n'
         'response_format = "json"\nresponse_path = "result.text"\n', encoding="utf-8")
-    (home / "agents" / "custom.toml").write_text(
+    (home / "abilities" / "friends" / "custom.toml").write_text(
         'schema_version = 1\nid = "custom"\nname = "自定义助手"\nrole = "完成请求"\n'
         'kind = "friend"\nstatus = "active"\n[capabilities]\n"general" = 0.9\n'
         '[execution]\nkind = "cli"\nprofile = "custom"\n', encoding="utf-8")

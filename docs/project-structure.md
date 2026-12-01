@@ -6,7 +6,7 @@
 
 ## 1. 核心原则
 
-1. **配置文件定义身份，数据库保存运行状态。** 规划使用 `~/.FutureWork/agents/<id>.toml` 和 `~/.FutureWork/teams/<id>.toml` 作为 Agent 与群聊定义的来源。消息、任务、审批、未读数存入数据库；摘要与记忆按独立作用域存储。
+1. **配置文件定义身份，数据库保存运行状态。** 小未使用 `~/.FutureWork/agents/assistant.toml`；其他好友和群聊分别使用 `~/.FutureWork/abilities/friends/<id>.toml`、`~/.FutureWork/abilities/teams/<id>.toml`。消息、任务、审批、未读数存入数据库；摘要与记忆按独立作用域存储。
 2. **一个 ID 对应一个配置文件。** 文件名、文件内 `id` 和数据库投影 ID 必须相同。Agent 与群聊各用自己的命名空间；不要用展示名称、数组下标或文件路径作为运行时主键。
 3. **上下文按作用域隔离。** 小未对话使用 `(workspace_id, assistant, assistant_id)`；Agent 私聊使用 `(workspace_id, agent, agent_id)`；群聊使用 `(workspace_id, group, group_id)`；任务使用短期作用域 `(workspace_id, task, task_id)`。
 4. **群成员共享群上下文，不共享私聊上下文。** Agent 在群聊中可用自身角色配置和该群的历史、摘要及共享记忆；不得自动读取自己与用户的私聊，也不得读取其他群的历史。
@@ -32,15 +32,13 @@
 ├── app.toml                         # 服务、默认策略、预算和路径
 ├── models.toml                      # 多平台实例与模型别名
 ├── user.md                          # 最多 500 字的共享用户信息与偏好
-├── abilities/                      # 用户自建 tools/skills/mcp/workflows/friends/teams
+├── abilities/                      # 内置和用户自建的能力
+│   ├── friends/                    # 好友 <id>.toml 与长期介绍 <id>.md
+│   ├── teams/                      # 群聊 <id>.toml 与长期介绍 <id>.md
+│   └── tools/skills/mcp/workflows/ # 其他能力扩展
 ├── agents/
 │   ├── assistant.toml               # 小未
-│   ├── assistant.md                 # 小未人物长期记忆；角色、性格、职责
-│   ├── <agent_id>.toml              # 手工编写或应用生成的 Agent 好友配置
-│   └── <agent_id>.md                # 好友长期人物记忆；不覆盖人工编辑
-├── teams/
-│   ├── <team_id>.toml               # 手工编写或应用生成的群聊/Team 配置
-│   └── <team_id>.md                 # 群聊长期职责与协作约定
+│   └── assistant.md                 # 小未人物长期记忆；角色、性格、职责
 ├── prompts/                         # 被 Agent 配置显式引用的长提示词
 ├── skills/
 │   └── <skill_id>/SKILL.md          # 用户人工安装的 Skill 及其资源
@@ -58,13 +56,13 @@
 └── cache/                           # 可重建缓存
 ```
 
-用户可以直接编辑 `agents/*.toml`、`teams/*.toml`，并手工安装 Skill、Workflow 和 MCP 配置。加载器以文件名和内部 ID 一致为基本条件，扫描用户目录，按 `app → models/扩展注册表 → Agent → Team → Runtime` 的顺序解析与交叉校验；Team 引用的 Agent、Agent 引用的模型和扩展必须存在且可用。有效配置投影到数据库，消息、审批、任务和已读状态继续留在数据库；数据库中的旧投影不能覆盖手写 TOML。目录中存在无效配置时，保留上一个有效版本并明确报告错误，不静默跳过或使用内置示例代替。运行开始时固定配置版本；手工改文件后通过重启或显式 reload 使新配置进入后续运行，进行中的运行不换版本。
+用户可以直接编辑 `agents/assistant.toml`、`abilities/friends/*.toml`、`abilities/teams/*.toml`，并手工安装 Skill、Workflow 和 MCP 配置。加载器以文件名和内部 ID 一致为基本条件，扫描用户目录，按 `app → models/扩展注册表 → Agent → Team → Runtime` 的顺序解析与交叉校验；Team 引用的 Agent、Agent 引用的模型和扩展必须存在且可用。有效配置投影到数据库，消息、审批、任务和已读状态继续留在数据库；数据库中的旧投影不能覆盖手写 TOML。目录中存在无效配置时，保留上一个有效版本并明确报告错误，不静默跳过或使用内置示例代替。运行开始时固定配置版本；手工改文件后通过重启或显式 reload 使新配置进入后续运行，进行中的运行不换版本。
 
 `skills/`、`workflows/`、`mcp/` 属于用户安装区域；应用随包发布的内置扩展只读，二者由同一个扩展注册表索引。发现一个扩展不等于启用或授权。`memory/` 与数据库中的消息/摘要共同组成上下文材料，但读写必须经过 `ScopeKey` 和权限策略，不能仅凭磁盘路径把某个 Agent 私聊记忆加载进群聊。密钥值由环境变量或系统密钥库提供，TOML 只保留引用。
 
 **当前文件记忆实现：** `contexts/types.py` 定义 `ScopeKey`，`contexts/store.py` 将 SQLite 已提交的消息按小未、好友、群聊分别写入 `messages.jsonl`。文件记录保留原文、发送者、时间、消息 ID 及任务/审批关联；数据库仍是页面消息和状态的主数据源。每次数据库事务提交后同步新增消息；启动时从数据库重放并按消息 ID 去重，补齐中断时未写入的文件。自动 Markdown 经验由 `ExperienceSummarizer` 从回复中提取有限行，附源消息 ID；好友和小未写入各自的 `experiences.md`，群聊按用户话题和发言人写入 `topics/<topic>/<person_id>.md`，`topics/<topic>/index.md` 汇总该话题参与者，`overview.md` 索引所有话题。原始 JSONL 不截断，Markdown 提取长度与提示词经验预算由 `context.toml [memory]` 控制。当前摘录不是模型深度反思，也不具备跨话题语义归并。
 
-`agents/assistant.md`、`agents/<agent_id>.md`、`teams/<team_id>.md` 是可人工维护的长期介绍。仅缺失时从 TOML 生成，不覆盖已有 Markdown。小未的个人对话和群中控都会加载所有人物、群聊介绍全文，供模型理解团队背景。当前启用的好友、群聊及群成员关系由小未私聊中的 `team_directory` 工具按需查询数据库，不额外拼接名单到提示词中；该工具不读取任何会话消息。无 query 时返回全部当前身份，有 query 时对名称、职责、能力键、介绍 Markdown 和群成员职责计算可配置的 TF-IDF 文本相似度及覆盖率，返回 Top K 候选及分数。小未应选择固定好友或群 ID 再调用 `delegate_task`；旧的自动分派路径仍由 `TaskPlanner` 按关键词和能力分值规则匹配好友，不自动选群聊。个人对话只加载小未的私聊经验，群中控只加载当前群经验。好友私聊只加载该好友介绍与经验；群成员加载自己的介绍、当前群介绍和群经验，不加载其私聊经验。这是当前提示词可见性规则；后续更细的分享、检索、压缩、删除和多进程写入协调仍按目标架构扩展。
+`agents/assistant.md`、`abilities/friends/<agent_id>.md`、`abilities/teams/<team_id>.md` 是可人工维护的长期介绍。仅缺失时从 TOML 生成，不覆盖已有 Markdown。小未的个人对话和群中控都会加载所有人物、群聊介绍全文，供模型理解团队背景。当前启用的好友、群聊及群成员关系由小未私聊中的 `team_directory` 工具按需查询数据库，不额外拼接名单到提示词中；该工具不读取任何会话消息。无 query 时返回全部当前身份，有 query 时对名称、职责、能力键、介绍 Markdown 和群成员职责计算可配置的 TF-IDF 文本相似度及覆盖率，返回 Top K 候选及分数。小未应选择固定好友或群 ID 再调用 `delegate_task`；旧的自动分派路径仍由 `TaskPlanner` 按关键词和能力分值规则匹配好友，不自动选群聊。个人对话只加载小未的私聊经验，群中控只加载当前群经验。好友私聊只加载该好友介绍与经验；群成员加载自己的介绍、当前群介绍和群经验，不加载其私聊经验。这是当前提示词可见性规则；后续更细的分享、检索、压缩、删除和多进程写入协调仍按目标架构扩展。
 
 **当前检索与压缩：** `MemoryRetriever` 的 `memory_search` 先查当前人物的经验 Markdown，群成员继而查当前群索引和其他成员经验，未命中才查当前作用域的 JSONL。小未可显式指定已有群 ID；好友私聊不能跨作用域。`ContextCompactor` 对完整模型请求作保守 Token 估算，以模型别名的窗口和输出上限或 `[compaction]` 默认值决定触发；旧消息只选择不会拆散工具调用与结果的前缀，最近消息保持原样。模型摘要失败时使用有界摘录，摘要只参与本次请求，原始 SQLite/JSONL 不改写；每次有收益的压缩追加到当前作用域的 `compactions.jsonl`，保留源消息 ID 与原文哈希。当前不是精确 tokenizer，跨请求尚未复用已有压缩摘要。
 
@@ -88,16 +86,14 @@ FutureWork/
 │   ├── context.toml                 # 全局上下文预算、摘要、检索和保留策略
 │   ├── extensions.toml              # 扩展来源、安装目录、信任策略和资源限额
 │   ├── agents/
-│   │   ├── assistant.toml           # 小未；特殊 Agent，仍遵循同一配置 schema
-│   │   ├── image.toml               # 小T
-│   │   └── video.toml               # 小V
-│   ├── teams/
-│   │   └── multimedia.toml          # 媒体群
+│   │   └── assistant.toml           # 小未；特殊 Agent，仍遵循同一配置 schema
 │   └── prompts/
 │       ├── assistant.md
 │       └── agents/                  # 可选长提示词；由 Agent TOML 显式引用
 ├── extensions/
 │   ├── abilities/                   # 随应用版本发布；代码审查后入库
+│   │   ├── friends/                 # 小T、小V、外接 Agent 等好友配置
+│   │   ├── teams/                   # 媒体群等内置群配置
 │   │   ├── tools/
 │   │   │   ├── calculator/
 │   │   │   │   ├── manifest.toml    # ID、版本、参数 schema、风险和入口
@@ -226,13 +222,13 @@ FutureWork/
         └── tools/<publisher>/<id>/<version>/
 ```
 
-这是**目标模块组织方式**。Python 包位于 `src/futurework/`；上面的 `backend/` 和 `frontend/` 表达后端模块与页面资源的职责，不要求按这棵概念树在仓库根目录创建同名文件夹。`config/` 和 `data/extensions/` 所指的可写内容规划放在 `~/.FutureWork/`：`app.toml`、`models.toml`、`agents/`、`teams/`、`skills/`、`mcp/`、`workflows/`、`memory/`、`data/`。内置默认文件随包发布，首次运行复制到用户目录；以后以用户目录为准。当前静态页面原型位于 `frontend/`，其组件目录仍是骨架。
+这是**目标模块组织方式**。Python 包位于 `src/futurework/`；上面的 `backend/` 和 `frontend/` 表达后端模块与页面资源的职责，不要求按这棵概念树在仓库根目录创建同名文件夹。`config/` 和 `data/extensions/` 所指的可写内容规划放在 `~/.FutureWork/`：`app.toml`、`models.toml`、`agents/assistant.toml`、`abilities/friends/`、`abilities/teams/`、`skills/`、`mcp/`、`workflows/`、`memory/`、`data/`。内置默认文件随包发布，首次运行复制到用户目录；以后以用户目录为准。当前静态页面原型位于 `frontend/`，其组件目录仍是骨架。
 
 ## 3. 配置文件契约
 
 ### 3.1 Agent：一个文件定义一个好友
 
-`~/.FutureWork/agents/research.toml` 目标配置示例：
+`~/.FutureWork/abilities/friends/research.toml` 目标配置示例：
 
 ```toml
 schema_version = 1
@@ -284,7 +280,7 @@ max_turns = 8                         # 只能在全局硬上限内覆盖
 
 ### 3.2 Group：一个文件定义一个群聊
 
-`~/.FutureWork/teams/launch.toml` 中控群示例：
+`~/.FutureWork/abilities/teams/launch.toml` 中控群示例：
 
 ```toml
 schema_version = 1
@@ -449,16 +445,15 @@ Web / App / API / CLI → RunParams → TaskFactory → TaskRuntime
 
 ### 3.6 外部 Agent 好友的执行协议（目标设计）
 
-**当前实现：** 用户可在 Agent TOML 的 `[execution]` 指定 `native`、`codex_cli`、`openclaw`、`claude_code`、`process` 或 `http`，由 `agent_backends.toml` 的 profile 补充路径、端点和限制。AgentRuntime 将非 native 好友交给后端注册表；私聊、Swarm 群和任务步骤都复用这条分派链。Codex 使用非交互 CLI，OpenClaw 使用本机 `agent --local --json`，Claude Code 使用 `-p --output-format json`，通用进程与 HTTP 使用 `futurework-agent-v1` JSON 请求/结果。当前外部后端只返回最终文本，暂无逐工具审批、OS 级沙箱、持久事件、取消或副作用确认；下文的协议和安全机制是目标，不能声称已全部落地。
+**当前实现：** 用户可在 Agent TOML 的 `[execution]` 指定 `native`、`cli`、`process` 或 `http`，由 `agent_backends.toml` 的 profile 提供命令、输出解析、端点和限制。Codex、OpenClaw、Claude Code 都是 `cli`，执行代码不按产品名分支。AgentRuntime 将非 native 好友交给后端注册表；私聊、Swarm 群和任务步骤都复用这条分派链。`process` 可用 JSONL 协议将审批请求交给 FutureWork 并接收决定；普通 CLI 与 HTTP 仍只返回最终文本，不能转发内部审批。OS 级沙箱、持久事件、取消和副作用确认仍是后续目标。
 
-OpenClaw、Codex、Claude Code、自编 Agent 和垂直领域 Agent 都作为配置驱动的好友接入；默认初始化包括小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群。好友的身份、能力、权限和长期人物介绍仍放 `~/.FutureWork/agents/<id>.toml` 与同目录 `<id>.md`（用户 `abilities/friends/` 使用相同 schema）。外部 Agent 是执行后端，**不是模型 provider**；内置好友仍以 `execution.kind = "native"` 走现有 AgentRuntime/ModelGateway。TaskRuntime 统一路由到 AgentRuntime 或 TeamRuntime，各会话的 ScopeKey 不因后端不同而变化，小未可以按能力分派，群成员也可以使用外部后端。
+OpenClaw、Codex、Claude Code、自编 Agent 和垂直领域 Agent 都作为配置驱动的好友接入；默认初始化包括小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群。好友的身份、能力、权限和长期人物介绍仍放 `~/.FutureWork/abilities/friends/<id>.toml` 与同目录 `<id>.md`（用户 `abilities/friends/` 使用相同 schema）。外部 Agent 是执行后端，**不是模型 provider**；内置好友仍以 `execution.kind = "native"` 走现有 AgentRuntime/ModelGateway。TaskRuntime 统一路由到 AgentRuntime 或 TeamRuntime，各会话的 ScopeKey 不因后端不同而变化，小未可以按能力分派，群成员也可以使用外部后端。
 
 ```text
 Assistant/Direct/Group Runtime -> AgentExecutor.run(AgentRunSpec)
   -> ExecutionRegistry.resolve(execution.kind)
        native     -> AgentRuntime -> ModelGateway/ToolExecutionLayer
-       codex_cli  -> 经版本探测的本机 Codex 适配器
-       openclaw   -> 经验证的 OpenClaw CLI 或本地 API 适配器
+       cli        -> 配置驱动的本机命令、结果解析
        process    -> 通用 stdio JSONL/JSON-RPC 适配器
        http       -> 通用 HTTP/SSE 适配器
   -> ResultValidator -> MessageService/ContextStore -> RuntimeEvent
@@ -478,7 +473,7 @@ status = "active"
 "coding.implementation" = 0.95
 "coding.review" = 0.90
 [execution]
-kind = "codex_cli"
+kind = "cli"
 profile = "local_coding"
 transport = "subprocess"
 [execution.permissions]
@@ -499,7 +494,7 @@ status = "active"
 [capabilities]
 "operations.assistance" = 0.80
 [execution]
-kind = "openclaw"
+kind = "cli"
 profile = "local_openclaw"
 transport = "auto_verified"
 [execution.permissions]
@@ -539,7 +534,7 @@ FutureWork 的 SQLite 时间线和分作用域 JSONL/Markdown 是权威记录；
 
 超时、取消、断连和崩溃映射为 retryable_transport、terminal_config、permission_denied、budget_exceeded、cancelled、external_failure。只有适配器保证幂等且确认无外部副作用才自动重试；否则标记 outcome_unknown，等待用户处理。取消先调用协议取消，宽限期后终止本地进程；远端无法确认取消时明确提示仍可能运行。群中一个成员失败只影响该成员本轮，由 Swarm/Controlled 策略处理。
 
-目标模块：`integrations/agent_backends/{base,registry,native,codex_cli,openclaw,process,http}.py`、`schemas/agent_backend.py`、`services/agent_registration.py`、`runtime/agent_executor.py`。旧 Agent 配置无 `[execution]` 时按 native 迁移并提示配置升级。实施先统一入口对象和持久事件，再验证 Web/API 跨端幂等与审批，接桌面桥；外部好友先做 process/http 契约、隔离、取消和群聊测试，再做 Codex/OpenClaw 版本探测适配。验收必须覆盖跨入口同消息只执行一次、断线续订、跨端审批归属、外部私聊不泄漏到群、权限不可强制时禁止启动，以及结果未知时不重试副作用。
+目标模块：`integrations/agent_backends/{base,registry,subprocess_backend,http_backend}.py`、`schemas/agent_backend.py`、`services/agent_registration.py`、`runtime/agent_executor.py`。旧 Agent 配置无 `[execution]` 时按 native 迁移并提示配置升级。实施先统一入口对象和持久事件，再验证 Web/API 跨端幂等与审批，接桌面桥；外部好友继续增强 process/http 契约、隔离、取消和群聊测试。验收必须覆盖跨入口同消息只执行一次、断线续订、跨端审批归属、外部私聊不泄漏到群、权限不可强制时禁止启动，以及结果未知时不重试副作用。
 
 ### 3.7 Tool、Skill、MCP 与 Workflow 扩展目录
 
@@ -656,7 +651,7 @@ sequenceDiagram
   API-->>U: 返回可用 Agent/群聊
 ```
 
-文件是权威来源，数据库是可查询的投影。**不能在生产多实例里让每个 API Pod 写自己的本地目录。** 本地版可直接原子写入 `~/.FutureWork/agents/` 或 `~/.FutureWork/teams/`；生产版使用独立的可写配置仓库/配置服务，验证后提交版本，再由各实例同步。若文件写入成功而数据库事务失败，`reconciler.py` 根据文件哈希重建投影；若数据库中有未对应文件的临时草案，不将其视为 active。配置写入必须有文件锁/版本条件，避免并发覆盖。
+文件是权威来源，数据库是可查询的投影。**不能在生产多实例里让每个 API Pod 写自己的本地目录。** 本地版可直接原子写入 `~/.FutureWork/abilities/friends/` 或 `~/.FutureWork/abilities/teams/`；生产版使用独立的可写配置仓库/配置服务，验证后提交版本，再由各实例同步。若文件写入成功而数据库事务失败，`reconciler.py` 根据文件哈希重建投影；若数据库中有未对应文件的临时草案，不将其视为 active。配置写入必须有文件锁/版本条件，避免并发覆盖。
 
 ### 5.2 编辑与审批
 
@@ -664,7 +659,7 @@ sequenceDiagram
 
 ## 6. 未来实现顺序
 
-1. **建立逐文件配置。** 定义 `~/.FutureWork/agents/`、`~/.FutureWork/teams/`、`models.toml` 的 schema、内容哈希、版本冲突检查、加载与数据库投影；保留已有原型中的 Agent 和群名称。
+1. **建立逐文件配置。** 定义 `~/.FutureWork/agents/assistant.toml`、`~/.FutureWork/abilities/friends/`、`~/.FutureWork/abilities/teams/`、`models.toml` 的 schema、内容哈希、版本冲突检查、加载与数据库投影；保留已有原型中的 Agent 和群名称。
 2. **引入类型化上下文。** 消息和已读游标带 `scope_type`、`scope_id`、`workspace_id`，建立联合索引，所有查询改用 `ScopeKey`。检查无同名 ID 混淆和跨群读取。
 3. **建立模型网关及两种 Runtime。** 按本文设计实现协议适配器、别名注册表、预算与错误映射；先验证 OpenAI 兼容平台及 Anthropic Messages，再按平台实际差异扩展。按个人会话与群聊实现 `AgentRuntime`、`TeamRuntime`；小未与好友共用 Agent loop，分派由工具触发。
 4. **把群 Runtime 分成两种策略。** 先给 Team 配置增加 `mode` 与预算字段、数据库投影和版本固定，再实现 `SwarmPolicy` 的成员自治和 `ControlledPolicy` 的小未群内计划。页面应显示群模式并允许创建或编辑时选择；模式切换只影响新运行。

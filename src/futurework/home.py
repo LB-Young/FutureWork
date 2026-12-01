@@ -9,8 +9,7 @@ from pathlib import Path
 
 DIRECTORIES = {
     "": "用户配置和运行数据的根目录。",
-    "agents": "人工编写或应用生成的 Agent 好友 TOML 配置；assistant.toml 定义小未。",
-    "teams": "人工编写或应用生成的 Team 与群聊 TOML 配置。",
+    "agents": "仅存放个人助理 assistant.toml 与 assistant.md。",
     "prompts": "由 Agent TOML 显式引用的提示词文件。",
     "skills": "用户人工安装的 Skill 包，每个包以 SKILL.md 为入口。",
     "workflows": "用户人工编写或安装的 Workflow 定义。",
@@ -28,9 +27,46 @@ DIRECTORIES = {
     "abilities/skills": "用户 Skill 包。",
     "abilities/mcp": "用户 MCP 连接定义。",
     "abilities/workflows": "用户 Workflow 定义。",
+    "abilities/friends": "内置和用户自建的 Agent 好友 TOML 与长期介绍 Markdown。",
+    "abilities/teams": "内置和用户自建的群聊 TOML 与长期介绍 Markdown。",
+}
+
+OLD_DIRECTORY_PURPOSES = {
+    "agents": "人工编写或应用生成的 Agent 好友 TOML 配置；assistant.toml 定义小未。",
     "abilities/friends": "用户新建的 Agent 好友 TOML。",
     "abilities/teams": "用户新建的群聊 TOML。",
 }
+
+
+def migrate_legacy_definitions(home: Path) -> None:
+    """Move old friend and team files beside their abilities without overwriting edits."""
+    plans = []
+    for source_dir, target_dir, keep in (
+        (home / "agents", home / "abilities" / "friends", {"assistant.toml", "assistant.md", "README.md"}),
+        (home / "teams", home / "abilities" / "teams", {"README.md"}),
+    ):
+        if source_dir.is_symlink() or target_dir.is_symlink():
+            raise ValueError(f"不能自动迁移符号链接目录：{source_dir} 或 {target_dir}")
+        if not source_dir.is_dir():
+            continue
+        moving = [path for path in source_dir.iterdir() if path.name not in keep]
+        for source in moving:
+            target = target_dir / source.name
+            if source.is_symlink() or not source.is_file():
+                raise ValueError(f"不能自动迁移非普通文件：{source}")
+            if target.is_symlink() or (target.exists() and
+                                       (not target.is_file() or target.read_bytes() != source.read_bytes())):
+                raise ValueError(f"迁移配置存在不同内容，已保留两份，请手工合并：{source} 与 {target}")
+            plans.append((source, target))
+    for source, target in plans:
+        if target.exists():
+            source.unlink()
+        else:
+            source.replace(target)
+    team_dir = home / "teams"
+    if team_dir.is_dir():
+        (team_dir / "README.md").unlink(missing_ok=True)
+        team_dir.rmdir()
 
 
 def home_path(override: str | Path | None = None) -> Path:
@@ -53,6 +89,10 @@ def ensure_home(override: str | Path | None = None) -> Path:
         explanation = directory / "README.md"
         if not explanation.exists():
             explanation.write_text(f"# {directory.name}\n\n{purpose}\n", encoding="utf-8")
+        elif relative in OLD_DIRECTORY_PURPOSES and explanation.read_text(encoding="utf-8") == (
+                f"# {directory.name}\n\n{OLD_DIRECTORY_PURPOSES[relative]}\n"):
+            explanation.write_text(f"# {directory.name}\n\n{purpose}\n", encoding="utf-8")
+    migrate_legacy_definitions(home)
     for source in resource_root.iterdir():
         if not source.name.endswith(".toml") or source.name in {"environment.toml", "legacy_agent_profiles.toml"}:
             continue
@@ -135,14 +175,14 @@ def ensure_home(override: str | Path | None = None) -> Path:
             atomic_text(assistant_file, tomlkit.dumps(assistant_doc))
     user_profile = home / "user.md"
     user_profile.touch(exist_ok=True)
-    for category, source_category in (("agents", "friends"), ("teams", "teams")):
-        target_dir = home / category
-        for source in abilities_root.joinpath(source_category).iterdir():
+    for category in ("friends", "teams"):
+        target_dir = home / "abilities" / category
+        for source in abilities_root.joinpath(category).iterdir():
             if source.name.endswith(".toml"):
-                target = target_dir / source.name
+                target = home / "agents" / source.name if source.stem == "assistant" else target_dir / source.name
                 if not target.exists():
                     target.write_bytes(source.read_bytes())
-        if category == "agents":
+        if category == "friends":
             for definition in target_dir.glob("*.toml"):
                 doc = tomlkit.parse(definition.read_text(encoding="utf-8"))
                 execution = doc.get("execution", {})
@@ -152,10 +192,8 @@ def ensure_home(override: str | Path | None = None) -> Path:
                     execution["kind"] = "cli"
                     from futurework.abilities.tools.management import atomic_text
                     atomic_text(definition, tomlkit.dumps(doc))
-        memory_root = home / "memory" / category
+        memory_root = home / "memory" / ("agents" if category == "friends" else "teams")
         for definition in target_dir.glob("*.toml"):
-            if category == "agents" and definition.stem == "assistant":
-                continue
             memory_dir = memory_root / definition.stem
             memory_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             explanation = memory_dir / "README.md"

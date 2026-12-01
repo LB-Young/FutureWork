@@ -173,13 +173,13 @@ def test_call_approval_uses_existing_inbox_and_never_mutates_agent_config(tmp_pa
     config = app.state.config
     scope = ScopeKey("agent", "research")
     approvals = ToolApprovalStore(app.state.database, MessageService(app.state.database), config)
-    original = (home / "agents" / "research.toml").read_bytes()
+    original = (home / "abilities" / "friends" / "research.toml").read_bytes()
     approval_id = approvals.request("research", scope, "call-1", "write", {"file_path": "x", "content": "hello"})
     pending = client.get("/api/v1/approvals").json()
     assert any(item["id"] == approval_id and item["proposal"]["kind"] == "tool_call" for item in pending)
     assert client.post(f"/api/v1/approvals/{approval_id}/decision", json={"decision": "approve"}).status_code == 200
     assert asyncio.run(approvals.wait(approval_id)) is True
-    assert (home / "agents" / "research.toml").read_bytes() == original
+    assert (home / "abilities" / "friends" / "research.toml").read_bytes() == original
 
 
 def test_unavailable_or_rejected_approval_prevents_side_effect(tmp_path, monkeypatch):
@@ -258,7 +258,7 @@ def test_config_cannot_make_write_automatically_replayable(tmp_path):
 
 def test_api_waits_for_exact_tool_approval_before_writing(tmp_path, monkeypatch):
     home = sample_home(tmp_path / "home")
-    friend = home / "agents" / "research.toml"
+    friend = home / "abilities" / "friends" / "research.toml"
     friend.write_text(friend.read_text().replace('"skill_load"]', '"skill_load", "write"]'), encoding="utf-8")
 
     async def generate(self, request):
