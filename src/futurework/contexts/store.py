@@ -50,7 +50,7 @@ class MemoryStore:
             return self.home / "agents" / "assistant.md"
         if scope.kind == FRIEND:
             return self.directory(scope) / "profile.md"
-        return self.home / "abilities" / "teams" / f"{scope.id}.md"
+        return self.directory(scope) / "profile.md"
 
     def definition_path(self, scope: ScopeKey) -> Path:
         """Find the TOML definition independently of the identity Markdown."""

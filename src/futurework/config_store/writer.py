@@ -76,6 +76,8 @@ class ConfigStore:
         else:
             doc["members"] = item["members"]
             doc["mode"] = item["mode"]
+            if "purpose" in item:
+                doc["purpose"] = item["purpose"]
             doc.setdefault("schema_version", 1)
             if item["mode"] == "controlled":
                 controller = doc.get("controller")

@@ -30,7 +30,7 @@ FutureWork 是一个可以在本机安装和运行的 Agent 团队应用。界�
 | 群聊 | `swarm` 模式由成员轮流响应；`controlled` 模式由小未逐次决定下一位成员；每位成员回复后，小未读取更新的群历史继续判断，最后向用户汇报。成员数和模型调用次数受群配置限制。群聊读取本群自己的历史。 |
 | 模型 | 支持 OpenAI 兼容文本接口、Anthropic Messages 接口，以及 Bamboo 风格的公司 HTTP 模型代理；预置多家云平台与本地部署示例。只有选中的模型才需要可用。 |
 | 工具 | 已接通计算、工作区文件读取/搜索/写入/编辑、Skill 读取、公共网页抓取与保存，以及需显式开启的命令执行；调用前复核该 Agent 的授权。 |
-| 数据与记忆 | 消息、任务、审批、已读位置和事件保存在 SQLite；提交后的消息按小未、好友、群聊分别镜像为原始 JSONL，并生成有来源标记的 Markdown 经验。好友长期身份位于 `memory/agents/<ID>/profile.md`；小未和群聊介绍分别位于各自配置旁边。 |
+| 数据与记忆 | 消息、任务、审批、已读位置和事件保存在 SQLite；提交后的消息按小未、好友、群聊分别镜像为原始 JSONL，并生成有来源标记的 Markdown 经验。好友与群聊的长期身份分别位于 `memory/agents/<ID>/profile.md`、`memory/teams/<ID>/profile.md`；小未介绍位于 `agents/assistant.md`。 |
 | 页面 | 支持好友与群聊切换、最近消息、全部消息、待审批筛选、Agent 配置和任务状态查看。 |
 
 页面现在只列出有执行器的工具。`read_file`、`glob_files`、`grep_files` 是兼容旧配置的别名；新配置使用 `read`、`glob`、`grep`。模型运行时另有只读的 `memory_search`，按当前作用域检索记忆。图片理解、生成与编辑、文生视频、视频关键帧理解、本地裁剪与缩放、声明式 Agent Workflow 以及用户启用的 MCP stdio 工具已接入；浏览器自动化、BKN、LSP 和生成式视频编辑尚未接入。Skill 的 `SKILL.md` 可以作为 Agent 的方法说明加载到提示词中，但安装 Skill 不会自动授予工具。小未调用 `delegate_task` 时，分派的步骤在当前请求中执行并保存；重启时旧版未完成的分派任务会标记失败，不会盲目重放可能已生效的操作。
@@ -369,7 +369,7 @@ agent_id = "assistant"
 | `skill_load` | 读取完整 Skill 说明 | 只读取当前 Agent 已在 `[extensions]` 启用的 Skill。 |
 | `delegate_task` | 向已有好友或群聊指派任务 | 只在小未私聊开放；能力缺失时返回建议，不创建配置。 |
 | `friend_create` | 创建好友或修改好友长期身份 | 只在小未私聊开放。创建时传入 `operation=create`、名称、职责、模型、工具和 Skill；修改时传入 `operation=update`、`friend_id`、`identity`，后者可含 `role`、`personality`、`responsibilities`、`capabilities_description`、`working_style`。调用前必须审批。修改写入 `memory/agents/<ID>/profile.md`，不改变模型、工具授权或执行器配置。 |
-| `team_create` | 创建协作群聊 | 只在小未私聊开放，指定已有好友和 `controlled`／`swarm` 模式；调用前必须审批。 |
+| `team_create` | 创建或修改协作群聊 | 只在小未私聊开放。创建传入 `operation=create`、`name`、`member_ids`、`mode`；修改传入 `operation=update`、`team_id` 和 `changes`，可改 `name`、`member_ids`、`mode`、`purpose`、`collaboration_rules`。调用前必须审批；群介绍写入 `memory/teams/<ID>/profile.md`。 |
 | `team_directory` | 列出全部好友、群聊，或按任务相似度检索 Top K 候选 | 只在小未私聊开放；从数据库及对应人物/群介绍读取当前身份与能力，不读取对话内容。 |
 | `web_fetch` | 读取公共网页文本 | 拒绝本地/私有 IP，每次跳转重新检查目标地址，限制响应大小、跳转次数和时长；新增授权需要配置审批。 |
 | `url_to_md` | 把公共网页可见文本保存为 Markdown | 仅保存至工作区；新增授权需要配置审批。 |
@@ -437,7 +437,7 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 ├── agents/                 # 仅 assistant.toml 与 assistant.md
 ├── abilities/              # 内置及用户自建能力
 │   ├── friends/            # 内置和自建好友的 <id>.toml
-│   ├── teams/              # 内置和自建群聊的 <id>.toml/<id>.md
+│   ├── teams/              # 内置和自建群聊的 <id>.toml
 │   └── tools/skills/mcp/workflows/  # 用户扩展能力
 ├── skills/                 # 人工安装的 Skill
 ├── workflows/              # 预留的 Workflow 定义
@@ -446,7 +446,7 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 ├── memory/
 │   ├── assistant/          # 小未私聊 messages.jsonl、experiences.md 与执行轨迹 JSONL
 │   ├── agents/<id>/        # 好友私聊 messages.jsonl、experiences.md、profile.md 与执行轨迹 JSONL
-│   └── teams/<id>/         # 群聊 messages.jsonl、overview.md、topics/<话题>/<参与者>.md 与执行轨迹 JSONL
+│   └── teams/<id>/         # 群聊 messages.jsonl、profile.md、overview.md、topics/<话题>/<参与者>.md 与执行轨迹 JSONL
 ├── data/                   # SQLite、plans/ 与 schedules/
 ├── logs/                   # 运行日志目录
 └── cache/                  # 可重建缓存
@@ -456,7 +456,7 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 
 默认目录名从旧版 `~/.futurework` 改为 `~/.FutureWork`。第一次执行 `futurework init` 或 `futurework serve` 时，如果新目录不存在且旧目录存在，会先复制旧目录（保留旧目录作为备份），再补齐缺失的内置配置。使用 `FUTUREWORK_HOME` 或 `--home` 时只作用于指定路径。`pip install -e .` 安装包和命令本身不会运行初始化钩子；安装后执行一次 `futurework init` 即可创建数据目录。旧版 `agents/` 中除 assistant 外的配置与 Markdown、旧版 `teams/` 中的群聊文件会在初始化时移入 `abilities/friends/`、`abilities/teams/`；若目标存在不同内容，初始化报错并保留原文件，避免覆盖。迁移后删除旧 `teams/` 目录。修改配置后重启服务生效。
 
-首次初始化会从 TOML 生成缺失的 `memory/agents/<id>/profile.md`、`abilities/teams/<id>.md` 人物或群聊长期介绍，包含角色、性格或协作职责等初始内容；以后可直接编辑 Markdown，程序不会覆盖。旧的 `abilities/friends/<id>.md` 在初始化时迁入好友记忆目录；如目标有不同内容，保留两份并报错。小未的介绍在 `agents/assistant.md`。小未每次调用模型时加载所有 Agent 和群聊的介绍全文；目前自动分派的 Agent 排名仍由能力分值规则决定。她在个人私聊中只读取自己的经验，在群中控时只读取当前群的经验。好友私聊只读取该好友的经验，群成员只读取该群的经验和自己的角色介绍，不能自动读取私聊经验。
+首次初始化会从 TOML 生成缺失的 `memory/agents/<id>/profile.md`、`memory/teams/<id>/profile.md` 人物或群聊长期介绍，包含角色、性格或协作职责等初始内容；以后可直接编辑 Markdown，程序不会覆盖。旧的 `abilities/friends/<id>.md` 和 `abilities/teams/<id>.md` 在初始化时迁入各自记忆目录；如目标有不同内容，保留两份并报错。小未的介绍在 `agents/assistant.md`。小未每次调用模型时加载所有 Agent 和群聊的介绍全文；目前自动分派的 Agent 排名仍由能力分值规则决定。她在个人私聊中只读取自己的经验，在群中控时只读取当前群的经验。好友私聊只读取该好友的经验，群成员只读取该群的经验和自己的角色介绍，不能自动读取私聊经验。
 
 `messages.jsonl` 保存 SQLite 已提交消息的完整原文、发送者、时间、消息 ID 和关联任务/审批 ID；群聊日志保留每个发言人的名字。Markdown 经验由当前版本按用户请求和 Agent 回复自动提取若干行，写入 `experiences.md` 或群聊的主题/参与者文件，并以 `source` 标记关联原消息；它是可编辑的简要记录，不是模型生成的深度反思。`overview.md` 索引群聊处理过的话题，主题目录的 `index.md` 索引参与者经验。启动时会补齐数据库中尚未镜像的消息，重复启动不会重复追加。`context.toml` 的 `[memory]` 表控制经验提取行数、长度、主题名长度和注入提示词的经验长度；原始 JSONL 不截断。介绍 Markdown 全文会进入小未提示词，维护时应控制其篇幅。
 

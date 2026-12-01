@@ -26,7 +26,7 @@ def test_home_is_initialized_and_manual_config_survives(tmp_path):
     assert {path.stem for path in (home / "agents").glob("*.toml")} == {"assistant"}
     assert not (home / "teams").exists()
     assert (home / "memory" / "agents" / "research" / "profile.md").is_file()
-    assert (home / "abilities" / "teams" / "launch.md").is_file()
+    assert (home / "memory" / "teams" / "launch" / "profile.md").is_file()
     assert (home / "memory" / "assistant" / "messages.jsonl").is_file()
     assert (home / "memory" / "agents" / "research" / "README.md").is_file()
     assert validate_home(home)["teams"]["ideas"]["mode"] == "swarm"
@@ -58,8 +58,9 @@ def test_existing_friend_and_team_configs_move_with_profiles(tmp_path):
     assert {path.stem for path in (home / "agents").glob("*.toml")} == {"assistant"}
     assert not old_team_dir.exists()
     for source, content in files.items():
-        target = (home / "memory" / "agents" / source.stem / "profile.md"
-                  if source.suffix == ".md" and source.parent.name == "agents"
+        target = (home / "memory" / ("agents" if source.parent.name == "agents" else "teams")
+                  / source.stem / "profile.md"
+                  if source.suffix == ".md"
                   else home / "abilities" / ("friends" if source.parent.name == "agents" else "teams") / source.name)
         assert not source.exists()
         assert target.read_text(encoding="utf-8") == content
@@ -99,6 +100,22 @@ def test_friend_profile_migration_preserves_content_and_rejects_conflicts(tmp_pa
         ensure_home(home)
     assert old.read_text(encoding="utf-8") == "# 旧介绍\n"
     assert target.read_text(encoding="utf-8").endswith("用户自定义项目\n")
+
+
+def test_team_profile_migration_preserves_content_and_rejects_conflicts(tmp_path):
+    home = ensure_home(tmp_path / "team-profiles")
+    old = home / "abilities" / "teams" / "multimedia.md"
+    target = home / "memory" / "teams" / "multimedia" / "profile.md"
+    target.unlink()
+    old.write_text("# 用户写的群聊介绍\n\n- 主要职责：媒体协作\n", encoding="utf-8")
+    ensure_home(home)
+    assert not old.exists()
+    assert "媒体协作" in target.read_text(encoding="utf-8")
+    old.write_text("# 另一份介绍\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="不同内容"):
+        ensure_home(home)
+    assert old.read_text(encoding="utf-8") == "# 另一份介绍\n"
+    assert "媒体协作" in target.read_text(encoding="utf-8")
 
 
 def test_old_assistant_skill_reference_is_migrated_without_replacing_custom_tools(tmp_path):

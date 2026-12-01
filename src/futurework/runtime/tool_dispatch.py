@@ -13,6 +13,7 @@ from futurework.abilities.tools.bash import handler as bash_handler
 from futurework.abilities.tools.delegate_task import handler as delegate_handler
 from futurework.abilities.tools.friend_create import handler as friend_create_handler
 from futurework.services.agent_service import AgentServiceError
+from futurework.services.group_service import GroupServiceError
 from futurework.abilities.tools.team_create import handler as team_create_handler
 from futurework.abilities.tools.team_directory import handler as team_directory_handler
 from futurework.abilities.tools.calculator import handler as calculator_handler
@@ -58,11 +59,13 @@ SCHEMAS = {
                        "tools": {"type": "array", "items": {"type": "string"}},
                        "skills": {"type": "array", "items": {"type": "string"}},
                        "capabilities": {"type": "object"}}, []),
-    "team_create": ("Create a Team from existing friend IDs in controlled or swarm mode; XiaoWei only. Requires approval.",
-                    {"name": {"type": "string"},
+    "team_create": ("Create a Team (operation=create, name, member_ids, mode) or update one (operation=update, team_id, changes object with optional name, member_ids, mode, purpose, collaboration_rules). Only XiaoWei's personal chat may call this tool; approval required.",
+                    {"operation": {"type": "string", "enum": ["create", "update"]},
+                     "team_id": {"type": "string"}, "changes": {"type": "object"},
+                     "name": {"type": "string"},
                      "member_ids": {"type": "array", "items": {"type": "string"}},
                      "mode": {"type": "string", "enum": ["controlled", "swarm"]}},
-                    ["name", "member_ids", "mode"]),
+                    []),
     "team_directory": ("List active Agent friends and Teams, or search related friends and Teams for a task. "
                        "Use query with optional top_k and target_kind=all (default) to compare both friends and Teams "
                        "before delegating to a fixed target; filter only when the user explicitly narrows the type; "
@@ -302,7 +305,8 @@ class ToolRegistry:
             else:
                 return self.execute_sync(request, raise_errors=raise_errors)
             return ToolResult(content)
-        except (OSError, ValueError, TypeError, KeyError, PermissionError, httpx.HTTPError, AgentServiceError) as error:
+        except (OSError, ValueError, TypeError, KeyError, PermissionError, httpx.HTTPError,
+                AgentServiceError, GroupServiceError) as error:
             if raise_errors:
                 raise
             return ToolResult(f"tool failed: {type(error).__name__}", False)

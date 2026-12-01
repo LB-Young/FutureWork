@@ -140,3 +140,44 @@ def test_friend_create_updates_only_existing_friend_identity_for_assistant(tmp_p
         "operation": "update", "friend_id": "missing",
         "identity": {"responsibilities": "不存在"}})).success
     assert "越权" not in profile.read_text(encoding="utf-8")
+
+
+def test_team_create_updates_members_mode_and_identity_only_for_assistant(tmp_path):
+    home = ensure_home(tmp_path / "home")
+    app = create_app(home)
+    config = app.state.config
+    service = GroupService(app.state.database, config, ConfigStore(home), app.state.memory_store)
+    assistant = ToolRegistry("assistant", ["team_create"], config,
+                             scope=ScopeKey("assistant", "assistant"), group_service=service)
+    group_id = "multimedia"
+    path = home / "memory" / "teams" / group_id / "profile.md"
+    original = path.read_text(encoding="utf-8")
+    result = asyncio.run(assistant.execute("team_create", {
+        "operation": "update", "team_id": group_id,
+        "changes": {"name": "内容制作群", "member_ids": ["image", "video"],
+                    "mode": "swarm", "purpose": "负责图片与视频内容制作",
+                    "collaboration_rules": "先明确素材和验收标准。"}}))
+    assert result.success
+    assert app.state.database.group(group_id)["members"] == ["image", "video"]
+    assert app.state.database.group(group_id)["mode"] == "swarm"
+    with (home / "abilities" / "teams" / f"{group_id}.toml").open("rb") as source:
+        definition = tomllib.load(source)
+    assert definition["name"] == "内容制作群" and definition["members"] == ["image", "video"]
+    assert definition["purpose"] == "负责图片与视频内容制作"
+    assert "- 主要职责：负责图片与视频内容制作" in path.read_text(encoding="utf-8")
+    assert "先明确素材和验收标准" in path.read_text(encoding="utf-8")
+    assert "负责图片与视频内容制作" in app.state.memory_store.prompt_context(
+        ScopeKey("assistant", "assistant"), "assistant")
+    assert original != path.read_text(encoding="utf-8")
+    stranger = ToolRegistry("image", ["team_create"], config,
+                            scope=ScopeKey("agent", "image"), group_service=service)
+    assert not asyncio.run(stranger.execute("team_create", {
+        "operation": "update", "team_id": group_id, "changes": {"purpose": "越权"}})).success
+    assert not asyncio.run(assistant.execute("team_create", {
+        "operation": "update", "team_id": group_id, "changes": {"member_ids": ["missing"]}})).success
+    assert "越权" not in path.read_text(encoding="utf-8")
+    restarted = create_app(home)
+    assert restarted.state.database.group(group_id)["members"] == ["image", "video"]
+    assert restarted.state.database.group(group_id)["mode"] == "swarm"
+    assert "负责图片与视频内容制作" in restarted.state.memory_store.prompt_context(
+        ScopeKey("group", group_id), "assistant")

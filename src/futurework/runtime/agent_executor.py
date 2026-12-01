@@ -159,7 +159,9 @@ class AgentRuntime:
                        "用户要求修改好友的长期身份（如主要职责）时，先查询好友 ID，再调用 friend_create 的 update 操作，"
                        "传入 friend_id 和 identity（如 responsibilities）；工具成功后才确认已更新。"
                        "缺少合适好友时，先用 friend_create 的 create 操作明确设置"
-                       "名字、职责、模型、工具、Skill 和能力；需要新群聊时用 team_create 指定成员和模式，"
+                       "名字、职责、模型、工具、Skill 和能力；需要新群聊时用 team_create 的 create 操作指定成员和模式。"
+                       "用户要求修改已有群聊时，先查询群 ID，再用 team_create 的 update 操作传入 team_id 和 changes，"
+                       "可调整名称、成员、模式、主要职责与协作约定；成功后再确认。"
                        "随后再指派。创建配置必须经过审批。普通问题直接回答。"
                        "只有工具实际返回结果后才能说任务已完成。")
             if "team_directory" in run.tools and self.agent_service is not None:

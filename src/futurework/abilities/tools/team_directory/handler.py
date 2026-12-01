@@ -26,8 +26,8 @@ def _terms(text: str) -> Counter[str]:
 
 def _profile_text(agent_service, kind: str, item_id: str, limit: int) -> str:
     """Read the matching identity Markdown, never conversation history."""
-    path = (agent_service.config["home"] / "memory" / "agents" / item_id / "profile.md"
-            if kind == "agents" else agent_service.config_store.path(kind, item_id).with_suffix(".md"))
+    scope = "agents" if kind == "agents" else "teams"
+    path = agent_service.config["home"] / "memory" / scope / item_id / "profile.md"
     return path.read_text(encoding="utf-8")[:limit] if path.is_file() else ""
 
 

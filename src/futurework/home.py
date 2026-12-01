@@ -17,7 +17,7 @@ DIRECTORIES = {
     "memory": "按会话作用域隔离的记忆文件。",
     "memory/assistant": "小未个人助理私聊的原始消息 JSONL 与经验 Markdown。",
     "memory/agents": "每位 Agent 好友各自的私聊 JSONL、经验 Markdown 和 profile.md 身份介绍。",
-    "memory/teams": "每个群聊独立的消息 JSONL、话题索引与参与者经验 Markdown。",
+    "memory/teams": "每个群聊独立的消息 JSONL、话题索引、profile.md 身份介绍与参与者经验 Markdown。",
     "data": "SQLite、任务产物与其他持久运行数据。",
     "logs": "脱敏后的运行日志。",
     "cache": "可以重新生成的缓存。",
@@ -28,7 +28,7 @@ DIRECTORIES = {
     "abilities/mcp": "用户 MCP 连接定义。",
     "abilities/workflows": "用户 Workflow 定义。",
     "abilities/friends": "内置和用户自建的 Agent 好友 TOML 配置。",
-    "abilities/teams": "内置和用户自建的群聊 TOML 与长期介绍 Markdown。",
+    "abilities/teams": "内置和用户自建的群聊 TOML 配置。",
 }
 
 OLD_DIRECTORY_PURPOSES = {
@@ -69,21 +69,19 @@ def migrate_legacy_definitions(home: Path) -> None:
         team_dir.rmdir()
 
 
-def migrate_friend_profiles(home: Path) -> None:
-    """Move old friend Markdown into memory without replacing distinct user edits."""
+def migrate_identity_profiles(home: Path) -> None:
+    """Move old friend and Team Markdown into memory without replacing edits."""
     plans = []
-    for source in sorted((home / "abilities" / "friends").glob("*.md")):
-        if source.name == "README.md":
-            continue
-        definition = source.with_suffix(".toml")
-        if not definition.is_file():
-            continue
-        target = home / "memory" / "agents" / source.stem / "profile.md"
-        if source.is_symlink() or target.is_symlink() or not source.is_file():
-            raise ValueError(f"不能自动迁移非普通好友介绍：{source}")
-        if target.exists() and (not target.is_file() or target.read_bytes() != source.read_bytes()):
-            raise ValueError(f"好友介绍迁移存在不同内容，已保留两份，请手工合并：{source} 与 {target}")
-        plans.append((source, target))
+    for category, scope_dir in (("friends", "agents"), ("teams", "teams")):
+        for source in sorted((home / "abilities" / category).glob("*.md")):
+            if source.name == "README.md" or not source.with_suffix(".toml").is_file():
+                continue
+            target = home / "memory" / scope_dir / source.stem / "profile.md"
+            if source.is_symlink() or target.is_symlink() or not source.is_file():
+                raise ValueError(f"不能自动迁移非普通介绍：{source}")
+            if target.exists() and (not target.is_file() or target.read_bytes() != source.read_bytes()):
+                raise ValueError(f"介绍迁移存在不同内容，已保留两份，请手工合并：{source} 与 {target}")
+            plans.append((source, target))
     for source, target in plans:
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if target.exists():
@@ -226,7 +224,7 @@ def ensure_home(override: str | Path | None = None) -> Path:
                 )
     from futurework.contexts.store import MemoryStore
 
-    migrate_friend_profiles(home)
+    migrate_identity_profiles(home)
     MemoryStore(home).ensure_profiles()
     from futurework.environment import ensure_environment_file, load_environment
 
