@@ -33,7 +33,7 @@
 ├── models.toml                      # 多平台实例与模型别名
 ├── user.md                          # 最多 500 字的共享用户信息与偏好
 ├── abilities/                      # 内置和用户自建的能力
-│   ├── friends/                    # 好友 <id>.toml 与长期介绍 <id>.md
+│   ├── friends/                    # 好友 <id>.toml；长期介绍在 memory/agents/<id>/profile.md
 │   ├── teams/                      # 群聊 <id>.toml 与长期介绍 <id>.md
 │   └── tools/skills/mcp/workflows/ # 其他能力扩展
 ├── agents/
@@ -48,7 +48,7 @@
 │   └── <server_id>.toml             # 用户配置的 MCP 连接；不存明文密钥
 ├── memory/
 │   ├── assistant/                   # 小未 messages.jsonl、experiences.md
-│   ├── agents/<agent_id>/           # 好友私聊 messages.jsonl、experiences.md
+│   ├── agents/<agent_id>/           # 好友私聊 messages.jsonl、experiences.md、profile.md
 │   └── teams/<team_id>/             # 群聊 messages.jsonl、overview.md
 │       └── topics/<topic>/          # index.md 和 <person_id>.md 经验
 ├── data/                            # SQLite、任务产物、运行状态
@@ -62,7 +62,7 @@
 
 **当前文件记忆实现：** `contexts/types.py` 定义 `ScopeKey`，`contexts/store.py` 将 SQLite 已提交的消息按小未、好友、群聊分别写入 `messages.jsonl`。文件记录保留原文、发送者、时间、消息 ID 及任务/审批关联；数据库仍是页面消息和状态的主数据源。每次数据库事务提交后同步新增消息；启动时从数据库重放并按消息 ID 去重，补齐中断时未写入的文件。自动 Markdown 经验由 `ExperienceSummarizer` 从回复中提取有限行，附源消息 ID；好友和小未写入各自的 `experiences.md`，群聊按用户话题和发言人写入 `topics/<topic>/<person_id>.md`，`topics/<topic>/index.md` 汇总该话题参与者，`overview.md` 索引所有话题。原始 JSONL 不截断，Markdown 提取长度与提示词经验预算由 `context.toml [memory]` 控制。当前摘录不是模型深度反思，也不具备跨话题语义归并。
 
-`agents/assistant.md`、`abilities/friends/<agent_id>.md`、`abilities/teams/<team_id>.md` 是可人工维护的长期介绍。仅缺失时从 TOML 生成，不覆盖已有 Markdown。小未的个人对话和群中控都会加载所有人物、群聊介绍全文，供模型理解团队背景。当前启用的好友、群聊及群成员关系由小未私聊中的 `team_directory` 工具按需查询数据库，不额外拼接名单到提示词中；该工具不读取任何会话消息。无 query 时返回全部当前身份，有 query 时对名称、职责、能力键、介绍 Markdown 和群成员职责计算可配置的 TF-IDF 文本相似度及覆盖率，返回 Top K 候选及分数。小未应选择固定好友或群 ID 再调用 `delegate_task`；旧的自动分派路径仍由 `TaskPlanner` 按关键词和能力分值规则匹配好友，不自动选群聊。个人对话只加载小未的私聊经验，群中控只加载当前群经验。好友私聊只加载该好友介绍与经验；群成员加载自己的介绍、当前群介绍和群经验，不加载其私聊经验。这是当前提示词可见性规则；后续更细的分享、检索、压缩、删除和多进程写入协调仍按目标架构扩展。
+`agents/assistant.md`、`memory/agents/<agent_id>/profile.md`、`abilities/teams/<team_id>.md` 是可人工维护的长期介绍。仅缺失时从 TOML 生成，不覆盖已有 Markdown。小未的个人对话和群中控都会加载所有人物、群聊介绍全文，供模型理解团队背景。当前启用的好友、群聊及群成员关系由小未私聊中的 `team_directory` 工具按需查询数据库，不额外拼接名单到提示词中；该工具不读取任何会话消息。无 query 时返回全部当前身份，有 query 时对名称、职责、能力键、介绍 Markdown 和群成员职责计算可配置的 TF-IDF 文本相似度及覆盖率，返回 Top K 候选及分数。小未应选择固定好友或群 ID 再调用 `delegate_task`；旧的自动分派路径仍由 `TaskPlanner` 按关键词和能力分值规则匹配好友，不自动选群聊。个人对话只加载小未的私聊经验，群中控只加载当前群经验。好友私聊只加载该好友介绍与经验；群成员加载自己的介绍、当前群介绍和群经验，不加载其私聊经验。这是当前提示词可见性规则；后续更细的分享、检索、压缩、删除和多进程写入协调仍按目标架构扩展。
 
 **当前检索与压缩：** `MemoryRetriever` 的 `memory_search` 先查当前人物的经验 Markdown，群成员继而查当前群索引和其他成员经验，未命中才查当前作用域的 JSONL。小未可显式指定已有群 ID；好友私聊不能跨作用域。`ContextCompactor` 对完整模型请求作保守 Token 估算，以模型别名的窗口和输出上限或 `[compaction]` 默认值决定触发；旧消息只选择不会拆散工具调用与结果的前缀，最近消息保持原样。模型摘要失败时使用有界摘录，摘要只参与本次请求，原始 SQLite/JSONL 不改写；每次有收益的压缩追加到当前作用域的 `compactions.jsonl`，保留源消息 ID 与原文哈希。当前不是精确 tokenizer，跨请求尚未复用已有压缩摘要。
 
@@ -410,7 +410,7 @@ Web / App / API / CLI → RunParams → TaskFactory → TaskRuntime
                                                      └─ ControlledRuntime（小未逐步决策、成员执行、小未汇报）
 ```
 
-`delegate_task` 只在小未个人会话中开放，用于指派给已有好友或群聊。自动匹配由 `DelegationService` 调用 TaskPlanner；若缺少能力，返回建议且不创建任务或好友。`friend_create` 是独立的好友创建工具，可设置名称、职责、已有模型别名、工具、Skill 和能力；`team_create` 是独立的群创建工具，可设置已有成员及 `swarm`／`controlled` 模式。这两个创建工具必须经单次审批，随后由现有 AgentService／GroupService 校验并写入配置。小未可以在创建成功后再次调用 `delegate_task`。群目标进入 TeamRuntime，个人好友目标进入同一 AgentRuntime；小未的群中控使用群作用域，不获得这些个人会话工具。
+`delegate_task` 只在小未个人会话中开放，用于指派给已有好友或群聊。自动匹配由 `DelegationService` 调用 TaskPlanner；若缺少能力，返回建议且不创建任务或好友。`friend_create` 是小未私聊中的好友管理工具：create 可设置名称、职责、已有模型别名、工具、Skill 和能力；update 根据好友 ID 修改 memory/agents/<id>/profile.md 中的角色、性格、主要职责、擅长能力描述和工作方式；`team_create` 是独立的群创建工具，可设置已有成员及 `swarm`／`controlled` 模式。这两个创建工具必须经单次审批，随后由现有 AgentService／GroupService 校验并写入配置。小未可以在创建成功后再次调用 `delegate_task`。群目标进入 TeamRuntime，个人好友目标进入同一 AgentRuntime；小未的群中控使用群作用域，不获得这些个人会话工具。
 
 各层错误政策独立配置：`runtime.toml [task_retry]` 只重试安全的传输失败且不能在已发生工具副作用后重放整个任务；`[agent_retry]` 在模型调用前/期间对暂时网络错误进行有限重试；`[team_retry]` 对成员调用和中控选择进行有限重试。`tools.toml [execution]` 仅对可重放的读类工具自动重试，其他工具失败将错误码与尝试次数反馈给 Agent，由模型选择替代方案。401/403、参数/授权错误、配置错误和外部 Agent 结果不确定都直接终止自动重试。模型网关仍有供应商级的短暂 HTTP 重试预算。外部 Codex、OpenClaw、Claude Code 属于 AgentRuntime 的执行后端，不改变任务或群作用域。
 
@@ -447,7 +447,7 @@ Web / App / API / CLI → RunParams → TaskFactory → TaskRuntime
 
 **当前实现：** 用户可在 Agent TOML 的 `[execution]` 指定 `native`、`cli`、`process` 或 `http`，由 `agent_backends.toml` 的 profile 提供命令、输出解析、端点和限制。Codex、OpenClaw、Claude Code 都是 `cli`，执行代码不按产品名分支。AgentRuntime 将非 native 好友交给后端注册表；私聊、Swarm 群和任务步骤都复用这条分派链。`process` 可用 JSONL 协议将审批请求交给 FutureWork 并接收决定；普通 CLI 与 HTTP 仍只返回最终文本，不能转发内部审批。OS 级沙箱、持久事件、取消和副作用确认仍是后续目标。
 
-OpenClaw、Codex、Claude Code、自编 Agent 和垂直领域 Agent 都作为配置驱动的好友接入；默认初始化包括小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群。好友的身份、能力、权限和长期人物介绍仍放 `~/.FutureWork/abilities/friends/<id>.toml` 与同目录 `<id>.md`（用户 `abilities/friends/` 使用相同 schema）。外部 Agent 是执行后端，**不是模型 provider**；内置好友仍以 `execution.kind = "native"` 走现有 AgentRuntime/ModelGateway。TaskRuntime 统一路由到 AgentRuntime 或 TeamRuntime，各会话的 ScopeKey 不因后端不同而变化，小未可以按能力分派，群成员也可以使用外部后端。
+OpenClaw、Codex、Claude Code、自编 Agent 和垂直领域 Agent 都作为配置驱动的好友接入；默认初始化包括小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群。好友的身份、能力、权限和长期人物介绍仍放 `~/.FutureWork/abilities/friends/<id>.toml` 与 `~/.FutureWork/memory/agents/<id>/profile.md`（用户 `abilities/friends/` 使用相同 schema）。外部 Agent 是执行后端，**不是模型 provider**；内置好友仍以 `execution.kind = "native"` 走现有 AgentRuntime/ModelGateway。TaskRuntime 统一路由到 AgentRuntime 或 TeamRuntime，各会话的 ScopeKey 不因后端不同而变化，小未可以按能力分派，群成员也可以使用外部后端。
 
 ```text
 Assistant/Direct/Group Runtime -> AgentExecutor.run(AgentRunSpec)

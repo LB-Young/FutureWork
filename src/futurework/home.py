@@ -16,7 +16,7 @@ DIRECTORIES = {
     "mcp": "用户配置的 MCP 连接定义，不保存明文密钥。",
     "memory": "按会话作用域隔离的记忆文件。",
     "memory/assistant": "小未个人助理私聊的原始消息 JSONL 与经验 Markdown。",
-    "memory/agents": "每位 Agent 好友各自的私聊 JSONL 与经验 Markdown。",
+    "memory/agents": "每位 Agent 好友各自的私聊 JSONL、经验 Markdown 和 profile.md 身份介绍。",
     "memory/teams": "每个群聊独立的消息 JSONL、话题索引与参与者经验 Markdown。",
     "data": "SQLite、任务产物与其他持久运行数据。",
     "logs": "脱敏后的运行日志。",
@@ -27,7 +27,7 @@ DIRECTORIES = {
     "abilities/skills": "用户 Skill 包。",
     "abilities/mcp": "用户 MCP 连接定义。",
     "abilities/workflows": "用户 Workflow 定义。",
-    "abilities/friends": "内置和用户自建的 Agent 好友 TOML 与长期介绍 Markdown。",
+    "abilities/friends": "内置和用户自建的 Agent 好友 TOML 配置。",
     "abilities/teams": "内置和用户自建的群聊 TOML 与长期介绍 Markdown。",
 }
 
@@ -67,6 +67,29 @@ def migrate_legacy_definitions(home: Path) -> None:
     if team_dir.is_dir():
         (team_dir / "README.md").unlink(missing_ok=True)
         team_dir.rmdir()
+
+
+def migrate_friend_profiles(home: Path) -> None:
+    """Move old friend Markdown into memory without replacing distinct user edits."""
+    plans = []
+    for source in sorted((home / "abilities" / "friends").glob("*.md")):
+        if source.name == "README.md":
+            continue
+        definition = source.with_suffix(".toml")
+        if not definition.is_file():
+            continue
+        target = home / "memory" / "agents" / source.stem / "profile.md"
+        if source.is_symlink() or target.is_symlink() or not source.is_file():
+            raise ValueError(f"不能自动迁移非普通好友介绍：{source}")
+        if target.exists() and (not target.is_file() or target.read_bytes() != source.read_bytes()):
+            raise ValueError(f"好友介绍迁移存在不同内容，已保留两份，请手工合并：{source} 与 {target}")
+        plans.append((source, target))
+    for source, target in plans:
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if target.exists():
+            source.unlink()
+        else:
+            source.replace(target)
 
 
 def home_path(override: str | Path | None = None) -> Path:
@@ -203,6 +226,7 @@ def ensure_home(override: str | Path | None = None) -> Path:
                 )
     from futurework.contexts.store import MemoryStore
 
+    migrate_friend_profiles(home)
     MemoryStore(home).ensure_profiles()
     from futurework.environment import ensure_environment_file, load_environment
 

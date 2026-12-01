@@ -156,7 +156,9 @@ class AgentRuntime:
         system = f"{settings['system_prompt']} 你的名字是{run.name}，职责是{run.role}。"
         if run.agent_id == ASSISTANT and run.scope.kind == ASSISTANT:
             system += ("\n你和其他好友共用 Agent 执行循环。遇到需要专家或群协作的任务时自主调用 delegate_task。"
-                       "缺少合适好友时，先用 friend_create 明确设置"
+                       "用户要求修改好友的长期身份（如主要职责）时，先查询好友 ID，再调用 friend_create 的 update 操作，"
+                       "传入 friend_id 和 identity（如 responsibilities）；工具成功后才确认已更新。"
+                       "缺少合适好友时，先用 friend_create 的 create 操作明确设置"
                        "名字、职责、模型、工具、Skill 和能力；需要新群聊时用 team_create 指定成员和模式，"
                        "随后再指派。创建配置必须经过审批。普通问题直接回答。"
                        "只有工具实际返回结果后才能说任务已完成。")

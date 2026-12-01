@@ -108,3 +108,35 @@ def test_creation_tools_are_separate_from_delegation(tmp_path):
                          scope=ScopeKey("agent", "image"), agent_service=agent_service)
     assert not asyncio.run(other.execute("friend_create", {
         "name": "禁止", "role": "禁止", "model": "default_fast", "tools": [], "skills": []})).success
+
+
+def test_friend_create_updates_only_existing_friend_identity_for_assistant(tmp_path):
+    home = ensure_home(tmp_path / "home")
+    app = create_app(home)
+    config = app.state.config
+    service = AgentService(app.state.database, config, ConfigStore(home),
+                           MessageService(app.state.database), app.state.memory_store)
+    assistant = ToolRegistry("assistant", ["friend_create"], config,
+                             scope=ScopeKey("assistant", "assistant"), agent_service=service)
+    profile = home / "memory" / "agents" / "openclaw" / "profile.md"
+    original = profile.read_text(encoding="utf-8")
+    updated = asyncio.run(assistant.execute("friend_create", {
+        "operation": "update", "friend_id": "openclaw",
+        "identity": {"responsibilities": "负责 xxx 项目的开发"}}))
+    assert updated.success
+    assert "- 主要职责：负责 xxx 项目的开发" in profile.read_text(encoding="utf-8")
+    assert "- 角色：" in profile.read_text(encoding="utf-8")
+    assert original != profile.read_text(encoding="utf-8")
+    assert "负责 xxx 项目的开发" in app.state.memory_store.prompt_context(
+        ScopeKey("assistant", "assistant"), "assistant")
+    assert "负责 xxx 项目的开发" in app.state.memory_store.prompt_context(
+        ScopeKey("agent", "openclaw"), "openclaw")
+    stranger = ToolRegistry("openclaw", ["friend_create"], config,
+                            scope=ScopeKey("agent", "openclaw"), agent_service=service)
+    assert not asyncio.run(stranger.execute("friend_create", {
+        "operation": "update", "friend_id": "openclaw",
+        "identity": {"responsibilities": "越权"}})).success
+    assert not asyncio.run(assistant.execute("friend_create", {
+        "operation": "update", "friend_id": "missing",
+        "identity": {"responsibilities": "不存在"}})).success
+    assert "越权" not in profile.read_text(encoding="utf-8")

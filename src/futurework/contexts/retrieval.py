@@ -71,7 +71,7 @@ class MemoryRetriever:
             selected = ScopeKey("group", group_id)
             own_group = scope.kind == TEAM and scope.id == group_id
             assistant_group = (scope.kind == ASSISTANT and actor_id == ASSISTANT
-                               and self.store.profile_path(selected).with_suffix(".toml").is_file())
+                               and self.store.definition_path(selected).is_file())
             if not (own_group or assistant_group):
                 raise PermissionError("group memory is outside the current scope")
             scope = selected
@@ -182,7 +182,7 @@ class MemoryRetriever:
     def _speaker(self, actor_id: str) -> str:
         if actor_id == "assistant":
             return self.store.assistant_name
-        path = self.store.profile_path(ScopeKey("agent", actor_id)).with_suffix(".toml")
+        path = self.store.definition_path(ScopeKey("agent", actor_id))
         if not path.is_file():
             return ""
         with path.open("rb") as handle:

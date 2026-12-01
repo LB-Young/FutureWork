@@ -21,7 +21,7 @@ JSON_OUTPUTS = {"delegate_task": dict, "friend_create": dict, "team_create": dic
                 "memory_search": dict, "plan_update": dict, "plan_check": dict,
                 "schedule_create": dict, "schedule_list": list, "user_profile_update": str}
 JSON_REQUIRED = {"delegate_task": {"task_id", "status"},
-                 "friend_create": {"id", "name", "model", "tools", "skills"},
+                 "friend_create": {"id", "name"},
                  "team_create": {"id", "name", "member_ids", "mode"},
                  "team_directory": {"assistant", "friends", "teams", "matches", "query", "target_kind"},
                  "memory_search": {"tier", "scope", "matches"},

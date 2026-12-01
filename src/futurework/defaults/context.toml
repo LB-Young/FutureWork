@@ -8,6 +8,7 @@ memory_days = 180
 max_chars = 500
 
 [memory]
+max_identity_field_chars = 2000
 max_prompt_memory_chars = 12000
 max_experience_entry_chars = 1000
 max_experience_lines = 4

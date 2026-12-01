@@ -45,11 +45,19 @@ class MemoryStore:
         return self.home / "memory" / category / scope.id
 
     def profile_path(self, scope: ScopeKey) -> Path:
-        """Keep long-term identity beside the matching TOML definition."""
+        """Keep friend identity in its private memory directory."""
         if scope.kind == ASSISTANT:
             return self.home / "agents" / "assistant.md"
+        if scope.kind == FRIEND:
+            return self.directory(scope) / "profile.md"
+        return self.home / "abilities" / "teams" / f"{scope.id}.md"
+
+    def definition_path(self, scope: ScopeKey) -> Path:
+        """Find the TOML definition independently of the identity Markdown."""
+        if scope.kind == ASSISTANT:
+            return self.home / "agents" / "assistant.toml"
         category = "teams" if scope.kind == TEAM else "friends"
-        return self.home / "abilities" / category / f"{scope.id}.md"
+        return self.home / "abilities" / category / f"{scope.id}.toml"
 
     def ensure_profiles(self) -> None:
         """Create missing identity Markdown without replacing user edits."""
@@ -65,7 +73,7 @@ class MemoryStore:
         if target.exists():
             self._ensure_scope_files(scope)
             return
-        source = target.with_suffix(".toml")
+        source = self.definition_path(scope)
         if not source.is_file():
             return
         with source.open("rb") as handle:
@@ -209,11 +217,12 @@ class MemoryStore:
         """Load only the selected scope's experiences plus allowed identity files."""
         sections = []
         if actor_id == "assistant":
-            for category in ("agents", "abilities/friends", "abilities/teams"):
-                for profile in sorted((self.home / category).glob("*.md")):
-                    if not profile.with_suffix(".toml").is_file():
-                        continue
-                    sections.append(f"【{category}/{profile.name}】\n{profile.read_text(encoding='utf-8')}")
+            for category, kind in (("agents", ASSISTANT), ("abilities/friends", FRIEND),
+                                   ("abilities/teams", TEAM)):
+                for definition in sorted((self.home / category).glob("*.toml")):
+                    profile = self.profile_path(ScopeKey(kind, definition.stem))
+                    if profile.is_file():
+                        sections.append(f"【{profile.relative_to(self.home)}】\n{profile.read_text(encoding='utf-8')}")
         else:
             profile = self.profile_path(ScopeKey("agent", actor_id))
             if profile.is_file():

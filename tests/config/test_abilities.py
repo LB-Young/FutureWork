@@ -115,7 +115,7 @@ def test_user_friend_definition_and_profile_are_loaded(tmp_path):
     assert "helper" in {item["id"] for item in config["agents"]["seed"]}
     store = MemoryStore(home, config["memory"])
     store.ensure_profiles()
-    assert (home / "abilities" / "friends" / "helper.md").is_file()
+    assert (home / "memory" / "agents" / "helper" / "profile.md").is_file()
     assert "助手" in store.prompt_context(ScopeKey("agent", "helper"), "helper")
 
 

@@ -12,6 +12,7 @@ import httpx
 from futurework.abilities.tools.bash import handler as bash_handler
 from futurework.abilities.tools.delegate_task import handler as delegate_handler
 from futurework.abilities.tools.friend_create import handler as friend_create_handler
+from futurework.services.agent_service import AgentServiceError
 from futurework.abilities.tools.team_create import handler as team_create_handler
 from futurework.abilities.tools.team_directory import handler as team_directory_handler
 from futurework.abilities.tools.calculator import handler as calculator_handler
@@ -49,12 +50,14 @@ SCHEMAS = {
                       {"request": {"type": "string"},
                        "target_kind": {"type": "string", "enum": [DELEGATION_AUTO, FRIEND, TEAM]},
                        "target_id": {"type": "string"}}, ["request"]),
-    "friend_create": ("Create an Agent friend with a name, role, model alias, permitted tools, enabled Skills and capabilities; XiaoWei only. Requires approval.",
-                      {"name": {"type": "string"}, "role": {"type": "string"},
+    "friend_create": ("Create a friend (operation=create, name, role, model, tools, skills) or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
+                      {"operation": {"type": "string", "enum": ["create", "update"]},
+                       "friend_id": {"type": "string"}, "identity": {"type": "object"},
+                       "name": {"type": "string"}, "role": {"type": "string"},
                        "model": {"type": "string"},
                        "tools": {"type": "array", "items": {"type": "string"}},
                        "skills": {"type": "array", "items": {"type": "string"}},
-                       "capabilities": {"type": "object"}}, ["name", "role", "model", "tools", "skills"]),
+                       "capabilities": {"type": "object"}}, []),
     "team_create": ("Create a Team from existing friend IDs in controlled or swarm mode; XiaoWei only. Requires approval.",
                     {"name": {"type": "string"},
                      "member_ids": {"type": "array", "items": {"type": "string"}},
@@ -299,7 +302,7 @@ class ToolRegistry:
             else:
                 return self.execute_sync(request, raise_errors=raise_errors)
             return ToolResult(content)
-        except (OSError, ValueError, TypeError, KeyError, PermissionError, httpx.HTTPError) as error:
+        except (OSError, ValueError, TypeError, KeyError, PermissionError, httpx.HTTPError, AgentServiceError) as error:
             if raise_errors:
                 raise
             return ToolResult(f"tool failed: {type(error).__name__}", False)

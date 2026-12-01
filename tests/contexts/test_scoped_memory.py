@@ -53,7 +53,7 @@ def test_separate_jsonl_and_experience_survive_restart(tmp_path, monkeypatch):
     assert (topic_dir / "design.md").is_file()
     assert (topic_dir / "write.md").is_file()
     assert "研究私事" in (home / "memory" / "agents" / "research" / "experiences.md").read_text()
-    assert (home / "abilities" / "friends" / "research.md").is_file()
+    assert (home / "memory" / "agents" / "research" / "profile.md").is_file()
     assert (home / "abilities" / "teams" / f"{group['id']}.md").is_file()
 
     before = {path: path.read_bytes() for path in (assistant_log, agent_log, group_log, topic_dir / "design.md")}
@@ -67,7 +67,7 @@ def test_prompt_reads_profiles_but_keeps_private_experience_out_of_group(tmp_pat
     store = MemoryStore(home, config["memory"])
     store.ensure_profiles()
     profile_content = "知知专长：特殊研究。" + "详细背景" * 800
-    (home / "abilities" / "friends" / "research.md").write_text(profile_content, encoding="utf-8")
+    (home / "memory" / "agents" / "research" / "profile.md").write_text(profile_content, encoding="utf-8")
     (home / "abilities" / "teams" / "launch.md").write_text("发布群职责：协调发布。", encoding="utf-8")
     (home / "memory" / "assistant" / "experiences.md").write_text("助理私密记忆", encoding="utf-8")
     (home / "memory" / "agents" / "research" / "experiences.md").write_text("知知私密记忆", encoding="utf-8")
@@ -99,7 +99,7 @@ def test_prompt_reads_profiles_but_keeps_private_experience_out_of_group(tmp_pat
     profile = {"id": "assistant", "name": "小未", "role": "助理", "model": "default_fast"}
     assert asyncio.run(runtime.respond(profile, [{"from": "me", "text": "分派工作"}])) == "完成"
     store.ensure_profiles()
-    assert (home / "abilities" / "friends" / "research.md").read_text(encoding="utf-8") == profile_content
+    assert (home / "memory" / "agents" / "research" / "profile.md").read_text(encoding="utf-8") == profile_content
 
 
 def test_restart_recovers_a_committed_message_missing_from_jsonl(tmp_path):

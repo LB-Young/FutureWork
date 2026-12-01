@@ -1,6 +1,7 @@
 """Create and revise Agent definitions while keeping TOML and SQLite aligned."""
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ from futurework.contexts.types import ScopeKey
 from futurework.database import decode_agent, utc_now
 from futurework.extension_system.skill_loader import load_skills
 from futurework.kinds import ASSISTANT, FRIEND, NATIVE
+from futurework.abilities.tools.management import atomic_text
 
 
 class AgentServiceError(Exception):
@@ -72,6 +74,52 @@ class AgentService:
         self.config["agent_execution"][created["id"]] = {"kind": NATIVE}
         self.config["agent_extensions"][created["id"]] = {"skills": selected_skills}
         return created
+
+    def update_friend_identity(self, friend_id: str, changes: dict[str, str]) -> dict:
+        """Revise an existing friend's long-term identity without changing its runtime grants."""
+        if not isinstance(friend_id, str) or friend_id == ASSISTANT:
+            raise AgentServiceError(422, "a friend ID is required")
+        friend = self.database.agent(friend_id)
+        if not friend:
+            raise AgentServiceError(404, "friend not found")
+        labels = {"role": "角色", "personality": "性格", "responsibilities": "主要职责",
+                  "capabilities_description": "擅长能力"}
+        if not isinstance(changes, dict) or not changes or not set(changes).issubset(
+                {*labels, "working_style"}):
+            raise AgentServiceError(422, "unknown or empty identity changes")
+        if any(not isinstance(value, str) or not value.strip()
+               or len(value) > self.config["memory"]["max_identity_field_chars"]
+               or any(ord(char) < 32 and char not in "\n\t" for char in value)
+               for value in changes.values()):
+            raise AgentServiceError(422, "identity text is empty, too long, or contains control characters")
+        if any("\n" in changes[key] for key in labels.keys() & changes.keys()):
+            raise AgentServiceError(422, "identity list fields must use one line")
+        if self.memory_store is None:
+            raise AgentServiceError(503, "identity memory is unavailable")
+        scope = ScopeKey(FRIEND, friend_id)
+        with self.memory_store.lock:
+            self.memory_store.ensure_profile(scope)
+            path = self.memory_store.profile_path(scope)
+            content = path.read_text(encoding="utf-8")
+            for field, label in labels.items():
+                if field not in changes:
+                    continue
+                line = f"- {label}：{changes[field].strip()}"
+                pattern = rf"(?m)^- {re.escape(label)}：.*$"
+                content, count = re.subn(pattern, lambda _: line, content, count=1)
+                if not count:
+                    content = content.rstrip() + "\n" + line + "\n"
+            if "working_style" in changes:
+                heading = "## 稳定偏好与工作方式"
+                value = changes["working_style"].strip()
+                pattern = r"(?ms)^## 稳定偏好与工作方式\n.*?(?=^## |\Z)"
+                replacement = f"{heading}\n\n{value}\n\n"
+                content, count = re.subn(pattern, lambda _: replacement, content, count=1)
+                if not count:
+                    content = content.rstrip() + "\n\n" + replacement
+            atomic_text(path, content)
+        return {"id": friend_id, "name": friend["name"], "updated_fields": list(changes),
+                "profile": str(path.relative_to(self.config["home"]))}
 
     def patch_agent(self, agent_id: str, proposal: dict) -> dict:
         """Apply a safe patch or create a review request for elevated permissions."""

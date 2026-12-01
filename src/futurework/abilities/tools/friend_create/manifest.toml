@@ -1,4 +1,4 @@
-# 创建可配置 Agent 好友；模型调用必须通过工具审批。
+# 创建 Agent 好友或更新已有好友长期身份；模型调用必须通过工具审批。
 schema_version = 1
 id = "friend_create"
 version = "0.1.0"
