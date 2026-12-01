@@ -89,38 +89,38 @@ def test_creation_tools_are_separate_from_delegation(tmp_path):
     writer = ConfigStore(home)
     agent_service = AgentService(database, config, writer, messages, app.state.memory_store)
     group_service = GroupService(database, config, writer, app.state.memory_store)
-    registry = ToolRegistry("assistant", ["friend_create", "team_create"], config,
+    registry = ToolRegistry("assistant", ["manage_friend", "manage_team"], config,
                             scope=ScopeKey("assistant", "assistant"),
                             agent_service=agent_service, group_service=group_service)
-    created = asyncio.run(registry.execute("friend_create", {
+    created = asyncio.run(registry.execute("manage_friend", {
         "name": "新研究员", "role": "竞品分析", "model": "default_fast", "tools": ["read"],
         "skills": [], "capabilities": {"analysis.competitor": 0.95}}))
     assert created.success
     friend_id = json.loads(created.content)["id"]
-    team = asyncio.run(registry.execute("team_create", {
+    team = asyncio.run(registry.execute("manage_team", {
         "name": "研究群", "member_ids": [friend_id], "mode": "swarm"}))
     assert team.success
     team_id = json.loads(team.content)["id"]
     assert database.group(team_id)["members"] == [friend_id]
     with (home / "abilities" / "teams" / f"{team_id}.toml").open("rb") as source:
         assert tomllib.load(source)["mode"] == "swarm"
-    other = ToolRegistry("image", ["friend_create"], config,
+    other = ToolRegistry("image", ["manage_friend"], config,
                          scope=ScopeKey("agent", "image"), agent_service=agent_service)
-    assert not asyncio.run(other.execute("friend_create", {
+    assert not asyncio.run(other.execute("manage_friend", {
         "name": "禁止", "role": "禁止", "model": "default_fast", "tools": [], "skills": []})).success
 
 
-def test_friend_create_updates_only_existing_friend_identity_for_assistant(tmp_path):
+def test_manage_friend_updates_only_existing_friend_identity_for_assistant(tmp_path):
     home = ensure_home(tmp_path / "home")
     app = create_app(home)
     config = app.state.config
     service = AgentService(app.state.database, config, ConfigStore(home),
                            MessageService(app.state.database), app.state.memory_store)
-    assistant = ToolRegistry("assistant", ["friend_create"], config,
+    assistant = ToolRegistry("assistant", ["manage_friend"], config,
                              scope=ScopeKey("assistant", "assistant"), agent_service=service)
     profile = home / "memory" / "agents" / "openclaw" / "profile.md"
     original = profile.read_text(encoding="utf-8")
-    updated = asyncio.run(assistant.execute("friend_create", {
+    updated = asyncio.run(assistant.execute("manage_friend", {
         "operation": "update", "friend_id": "openclaw",
         "identity": {"responsibilities": "负责 xxx 项目的开发"}}))
     assert updated.success
@@ -131,28 +131,28 @@ def test_friend_create_updates_only_existing_friend_identity_for_assistant(tmp_p
         ScopeKey("assistant", "assistant"), "assistant")
     assert "负责 xxx 项目的开发" in app.state.memory_store.prompt_context(
         ScopeKey("agent", "openclaw"), "openclaw")
-    stranger = ToolRegistry("openclaw", ["friend_create"], config,
+    stranger = ToolRegistry("openclaw", ["manage_friend"], config,
                             scope=ScopeKey("agent", "openclaw"), agent_service=service)
-    assert not asyncio.run(stranger.execute("friend_create", {
+    assert not asyncio.run(stranger.execute("manage_friend", {
         "operation": "update", "friend_id": "openclaw",
         "identity": {"responsibilities": "越权"}})).success
-    assert not asyncio.run(assistant.execute("friend_create", {
+    assert not asyncio.run(assistant.execute("manage_friend", {
         "operation": "update", "friend_id": "missing",
         "identity": {"responsibilities": "不存在"}})).success
     assert "越权" not in profile.read_text(encoding="utf-8")
 
 
-def test_team_create_updates_members_mode_and_identity_only_for_assistant(tmp_path):
+def test_manage_team_updates_members_mode_and_identity_only_for_assistant(tmp_path):
     home = ensure_home(tmp_path / "home")
     app = create_app(home)
     config = app.state.config
     service = GroupService(app.state.database, config, ConfigStore(home), app.state.memory_store)
-    assistant = ToolRegistry("assistant", ["team_create"], config,
+    assistant = ToolRegistry("assistant", ["manage_team"], config,
                              scope=ScopeKey("assistant", "assistant"), group_service=service)
     group_id = "multimedia"
     path = home / "memory" / "teams" / group_id / "profile.md"
     original = path.read_text(encoding="utf-8")
-    result = asyncio.run(assistant.execute("team_create", {
+    result = asyncio.run(assistant.execute("manage_team", {
         "operation": "update", "team_id": group_id,
         "changes": {"name": "内容制作群", "member_ids": ["image", "video"],
                     "mode": "swarm", "purpose": "负责图片与视频内容制作",
@@ -169,11 +169,11 @@ def test_team_create_updates_members_mode_and_identity_only_for_assistant(tmp_pa
     assert "负责图片与视频内容制作" in app.state.memory_store.prompt_context(
         ScopeKey("assistant", "assistant"), "assistant")
     assert original != path.read_text(encoding="utf-8")
-    stranger = ToolRegistry("image", ["team_create"], config,
+    stranger = ToolRegistry("image", ["manage_team"], config,
                             scope=ScopeKey("agent", "image"), group_service=service)
-    assert not asyncio.run(stranger.execute("team_create", {
+    assert not asyncio.run(stranger.execute("manage_team", {
         "operation": "update", "team_id": group_id, "changes": {"purpose": "越权"}})).success
-    assert not asyncio.run(assistant.execute("team_create", {
+    assert not asyncio.run(assistant.execute("manage_team", {
         "operation": "update", "team_id": group_id, "changes": {"member_ids": ["missing"]}})).success
     assert "越权" not in path.read_text(encoding="utf-8")
     restarted = create_app(home)

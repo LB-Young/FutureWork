@@ -16,7 +16,7 @@ from futurework.integrations.model_gateway.types import ModelResult, ToolCall
 from futurework.runtime.agent_executor import AgentResponse
 from futurework.runtime.tool_dispatch import ToolRegistry
 from futurework.contexts.types import ScopeKey
-from futurework.abilities.tools.team_directory import handler as directory_handler
+from futurework.abilities.tools.find_friends_and_teams import handler as directory_handler
 from futurework.config_store.writer import ConfigStore
 from futurework.services.delegation_service import DelegationService
 from futurework.services.message_service import MessageService
@@ -143,9 +143,9 @@ def test_assistant_directory_tool_reads_current_friends_and_teams(tmp_path, monk
             directory = json.loads(request.messages[-1]["content"])
             seen.append(directory)
             return ModelResult("团队有小未和数据专家，数据组包含数据专家。")
-        assert "team_directory" in {tool["function"]["name"] for tool in request.tools}
+        assert "find_friends_and_teams" in {tool["function"]["name"] for tool in request.tools}
         assert "当前团队 Agent 好友" not in request.messages[0]["content"]
-        return ModelResult(tool_calls=[ToolCall("directory-1", "team_directory", {})])
+        return ModelResult(tool_calls=[ToolCall("directory-1", "find_friends_and_teams", {})])
 
     monkeypatch.setattr(ModelGateway, "generate", fake_generate)
     home = sample_home(tmp_path / "home")
@@ -158,11 +158,11 @@ def test_assistant_directory_tool_reads_current_friends_and_teams(tmp_path, monk
                for team in seen[0]["teams"])
     assert seen[0]["assistant"]["name"] == "小未"
 
-    registry = ToolRegistry("image", ["team_directory"], client.app.state.config,
+    registry = ToolRegistry("image", ["find_friends_and_teams"], client.app.state.config,
                             scope=ScopeKey("agent", "image"),
                             agent_service=SimpleNamespace(database=client.app.state.database,
                                                           config=client.app.state.config))
-    assert not asyncio.run(registry.execute("team_directory", {})).success
+    assert not asyncio.run(registry.execute("find_friends_and_teams", {})).success
 
     service = SimpleNamespace(database=client.app.state.database, config=client.app.state.config,
                               config_store=ConfigStore(home))
@@ -196,7 +196,7 @@ def test_assistant_searches_before_delegating_to_a_fixed_friend(tmp_path, monkey
                     "request": "生成图片", "target_kind": "agent", "target_id": chosen["id"]})])
             return ModelResult("图片任务已交给小T并完成。")
         calls.append(("search", None))
-        return ModelResult(tool_calls=[ToolCall("directory", "team_directory", {
+        return ModelResult(tool_calls=[ToolCall("directory", "find_friends_and_teams", {
             "query": "生成图片", "target_kind": "agent", "top_k": 2})])
 
     monkeypatch.setattr(ModelGateway, "generate", fake_generate)

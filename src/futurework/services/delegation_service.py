@@ -55,7 +55,7 @@ class DelegationService:
                     assignments.append((agent, suggestion.title, suggestion.capability))
             if missing:
                 return json.dumps({"task_id": None, "status": "no_matching_friend", "missing": missing,
-                                   "next_action": "Use friend_create with an explicit model, tools and skills, then call delegate_task again."},
+                                   "next_action": "Use manage_friend with an explicit model, tools and skills, then call delegate_task again."},
                                   ensure_ascii=False)
         task_id = str(uuid4())
         with self.database.transaction() as connection:

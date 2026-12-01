@@ -37,6 +37,42 @@ OLD_DIRECTORY_PURPOSES = {
     "abilities/teams": "用户新建的群聊 TOML。",
 }
 
+LEGACY_TOOL_NAMES = {
+    "friend_create": "manage_friend",
+    "team_create": "manage_team",
+    "team_directory": "find_friends_and_teams",
+}
+
+
+def migrate_tool_names(home: Path) -> None:
+    """Replace old built-in tool IDs in user TOML without changing unrelated grants."""
+    paths = [home / "agents" / "assistant.toml", home / "tools.toml", home / "app.toml"]
+    paths.extend(sorted((home / "abilities" / "friends").glob("*.toml")))
+    for path in paths:
+        if not path.is_file():
+            continue
+        doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+        if path.name == "tools.toml":
+            lists = [doc.get("execution", {})]
+        elif path.name == "app.toml":
+            lists = [doc.get("permissions", {})]
+        else:
+            lists = [doc]
+        changed = False
+        for section in lists:
+            for key in ("tools", "require_approval_for", "retry_read_tools",
+                        "available_tools", "safe_default_tools", "approval_required_tools"):
+                if key not in section:
+                    continue
+                names = list(section[key])
+                renamed = list(dict.fromkeys(LEGACY_TOOL_NAMES.get(name, name) for name in names))
+                if renamed != names:
+                    section[key] = renamed
+                    changed = True
+        if changed:
+            from futurework.abilities.tools.management import atomic_text
+            atomic_text(path, tomlkit.dumps(doc))
+
 
 def migrate_legacy_definitions(home: Path) -> None:
     """Move old friend and team files beside their abilities without overwriting edits."""
@@ -120,6 +156,7 @@ def ensure_home(override: str | Path | None = None) -> Path:
         target = home / source.name
         if not target.exists():
             target.write_bytes(source.read_bytes())
+    migrate_tool_names(home)
     # Materialize packaged CLI profiles in the user's TOML, preserving connection overrides.
     backends_file = home / "agent_backends.toml"
     backends_doc = tomlkit.parse(backends_file.read_text(encoding="utf-8"))
@@ -174,8 +211,8 @@ def ensure_home(override: str | Path | None = None) -> Path:
     if assistant_file.is_file():
         assistant_doc = tomlkit.parse(assistant_file.read_text(encoding="utf-8"))
         tools = list(assistant_doc.get("tools", []))
-        if any(name not in tools for name in ("delegate_task", "friend_create", "team_create")):
-            tools.extend(name for name in ("delegate_task", "friend_create", "team_create") if name not in tools)
+        if any(name not in tools for name in ("delegate_task", "manage_friend", "manage_team", "find_friends_and_teams")):
+            tools.extend(name for name in ("delegate_task", "manage_friend", "manage_team", "find_friends_and_teams") if name not in tools)
             assistant_doc["tools"] = tools
             from futurework.abilities.tools.management import atomic_text
             atomic_text(assistant_file, tomlkit.dumps(assistant_doc))

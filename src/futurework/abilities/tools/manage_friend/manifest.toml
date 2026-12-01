@@ -1,7 +1,7 @@
 # 创建 Agent 好友或更新已有好友长期身份；模型调用必须通过工具审批。
 schema_version = 1
-id = "friend_create"
+id = "manage_friend"
 version = "0.1.0"
 kind = "tool"
-executor = "futurework.abilities.tools.friend_create.handler:run"
+executor = "futurework.abilities.tools.manage_friend.handler:run"
 enabled = true

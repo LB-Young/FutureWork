@@ -1,7 +1,7 @@
 # 创建或修改可配置协作群聊；模型调用必须通过工具审批。
 schema_version = 1
-id = "team_create"
+id = "manage_team"
 version = "0.1.0"
 kind = "tool"
-executor = "futurework.abilities.tools.team_create.handler:run"
+executor = "futurework.abilities.tools.manage_team.handler:run"
 enabled = true

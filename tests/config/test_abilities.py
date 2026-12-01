@@ -45,13 +45,37 @@ def test_existing_assistant_gets_creation_tools_without_losing_grants(tmp_path):
     home = ensure_home(tmp_path / "home")
     path = home / "agents" / "assistant.toml"
     source = path.read_text(encoding="utf-8")
-    path.write_text(source.replace('"friend_create", "team_create", ', ''), encoding="utf-8")
+    path.write_text(source.replace('"manage_friend", "manage_team", ', ''), encoding="utf-8")
     ensure_home(home)
     config = load_config(home)
-    assert {"delegate_task", "friend_create", "team_create", "calculator"}.issubset(
+    assert {"delegate_task", "manage_friend", "manage_team", "calculator"}.issubset(
         set(config["assistant"]["tools"]))
-    assert {"friend_create", "team_create"}.issubset(
+    assert {"manage_friend", "manage_team"}.issubset(
         set(config["tool_execution"]["require_approval_for"]))
+
+
+def test_existing_tool_names_migrate_without_duplicate_grants(tmp_path):
+    home = ensure_home(tmp_path / "old-tools")
+    assistant = home / "agents" / "assistant.toml"
+    source = assistant.read_text(encoding="utf-8")
+    for new, old in (("manage_friend", "friend_create"),
+                     ("manage_team", "team_create"),
+                     ("find_friends_and_teams", "team_directory")):
+        source = source.replace(f'"{new}"', f'"{old}"')
+    assistant.write_text(source, encoding="utf-8")
+    policy = home / "tools.toml"
+    policy.write_text(policy.read_text(encoding="utf-8")
+                      .replace('"manage_friend"', '"friend_create"')
+                      .replace('"manage_team"', '"team_create"'), encoding="utf-8")
+    ensure_home(home)
+    config = load_config(home)
+    names = config["assistant"]["tools"]
+    assert {"manage_friend", "manage_team", "find_friends_and_teams", "calculator"}.issubset(names)
+    assert len(names) == len(set(names))
+    assert not {"friend_create", "team_create", "team_directory"}.intersection(names)
+    assert {"manage_friend", "manage_team"}.issubset(config["tool_execution"]["require_approval_for"])
+    assert '"friend_create"' not in assistant.read_text(encoding="utf-8")
+    assert '"team_create"' not in policy.read_text(encoding="utf-8")
 
 
 def test_user_profile_shared_and_bounded_and_plan_revisions(tmp_path):

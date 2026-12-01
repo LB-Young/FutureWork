@@ -11,11 +11,11 @@ import httpx
 
 from futurework.abilities.tools.bash import handler as bash_handler
 from futurework.abilities.tools.delegate_task import handler as delegate_handler
-from futurework.abilities.tools.friend_create import handler as friend_create_handler
+from futurework.abilities.tools.manage_friend import handler as manage_friend_handler
 from futurework.services.agent_service import AgentServiceError
 from futurework.services.group_service import GroupServiceError
-from futurework.abilities.tools.team_create import handler as team_create_handler
-from futurework.abilities.tools.team_directory import handler as team_directory_handler
+from futurework.abilities.tools.manage_team import handler as manage_team_handler
+from futurework.abilities.tools.find_friends_and_teams import handler as find_friends_and_teams_handler
 from futurework.abilities.tools.calculator import handler as calculator_handler
 from futurework.abilities.tools.edit import handler as edit_handler
 from futurework.abilities.tools.glob import handler as glob_handler
@@ -45,13 +45,13 @@ from futurework.kinds import ASSISTANT, FRIEND, TEAM, DELEGATION_AUTO
 
 SCHEMAS = {
     "delegate_task": ("Assign a task to an existing Agent friend or Team; XiaoWei only. "
-                      "When team_directory is granted, use it with query=task to search candidates, then set target_kind and target_id "
-                      "to the chosen fixed target. If none fits, use friend_create or team_create first. "
+                      "When find_friends_and_teams is granted, use it with query=task to search candidates, then set target_kind and target_id "
+                      "to the chosen fixed target. If none fits, use manage_friend or manage_team first. "
                       "Summarize only actual results.",
                       {"request": {"type": "string"},
                        "target_kind": {"type": "string", "enum": [DELEGATION_AUTO, FRIEND, TEAM]},
                        "target_id": {"type": "string"}}, ["request"]),
-    "friend_create": ("Create a friend (operation=create, name, role, model, tools, skills) or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
+    "manage_friend": ("Create a friend (operation=create, name, role, model, tools, skills) or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
                       {"operation": {"type": "string", "enum": ["create", "update"]},
                        "friend_id": {"type": "string"}, "identity": {"type": "object"},
                        "name": {"type": "string"}, "role": {"type": "string"},
@@ -59,14 +59,14 @@ SCHEMAS = {
                        "tools": {"type": "array", "items": {"type": "string"}},
                        "skills": {"type": "array", "items": {"type": "string"}},
                        "capabilities": {"type": "object"}}, []),
-    "team_create": ("Create a Team (operation=create, name, member_ids, mode) or update one (operation=update, team_id, changes object with optional name, member_ids, mode, purpose, collaboration_rules). Only XiaoWei's personal chat may call this tool; approval required.",
+    "manage_team": ("Create a Team (operation=create, name, member_ids, mode) or update one (operation=update, team_id, changes object with optional name, member_ids, mode, purpose, collaboration_rules). Only XiaoWei's personal chat may call this tool; approval required.",
                     {"operation": {"type": "string", "enum": ["create", "update"]},
                      "team_id": {"type": "string"}, "changes": {"type": "object"},
                      "name": {"type": "string"},
                      "member_ids": {"type": "array", "items": {"type": "string"}},
                      "mode": {"type": "string", "enum": ["controlled", "swarm"]}},
                     []),
-    "team_directory": ("List active Agent friends and Teams, or search related friends and Teams for a task. "
+    "find_friends_and_teams": ("List active Agent friends and Teams, or search related friends and Teams for a task. "
                        "Use query with optional top_k and target_kind=all (default) to compare both friends and Teams "
                        "before delegating to a fixed target; filter only when the user explicitly narrows the type; "
                        "without query, list all. XiaoWei's personal conversation only.",
@@ -137,9 +137,9 @@ SCHEMAS = {
               "timeout": {"type": "integer"}}, ["command"]),
 }
 
-PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"read_file", "glob_files", "grep_files", "memory_search", "user_profile_update", "delegate_task", "friend_create", "team_create", "team_directory"})
+PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"read_file", "glob_files", "grep_files", "memory_search", "user_profile_update", "delegate_task", "manage_friend", "manage_team", "find_friends_and_teams"})
 REPLAY_SAFE_TOOLS = frozenset({"calculator", "read", "read_file", "glob", "glob_files", "grep", "grep_files",
-                               "memory_search", "skill_load", "web_fetch", "schedule_list", "team_directory"})
+                               "memory_search", "skill_load", "web_fetch", "schedule_list", "find_friends_and_teams"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,21 +245,21 @@ class ToolRegistry:
                 if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.delegation_service is None:
                     return ToolResult("delegation is available only to XiaoWei's personal conversation", False)
                 content = await delegate_handler.run(arguments, self.delegation_service)
-            elif name == "team_directory":
+            elif name == "find_friends_and_teams":
                 if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.agent_service is None:
                     return ToolResult("team directory is available only to XiaoWei's personal conversation", False)
-                content = team_directory_handler.run(arguments, self.agent_service)
-            elif name in {"friend_create", "team_create"}:
+                content = find_friends_and_teams_handler.run(arguments, self.agent_service)
+            elif name in {"manage_friend", "manage_team"}:
                 if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT:
                     return ToolResult("creation is available only to XiaoWei's personal conversation", False)
-                if name == "friend_create":
+                if name == "manage_friend":
                     if self.agent_service is None:
                         return ToolResult("friend creation service is unavailable", False)
-                    content = friend_create_handler.run(arguments, self.agent_service)
+                    content = manage_friend_handler.run(arguments, self.agent_service)
                 else:
                     if self.group_service is None:
                         return ToolResult("team creation service is unavailable", False)
-                    content = team_create_handler.run(arguments, self.group_service)
+                    content = manage_team_handler.run(arguments, self.group_service)
             elif name == "memory_search":
                 if self.memory_retriever is None or self.scope is None:
                     return ToolResult("memory search is unavailable for this run", False)

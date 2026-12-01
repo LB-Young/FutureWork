@@ -11,7 +11,7 @@ def run(args: dict, agent_service) -> str:
             raise ValueError("update requires friend_id and identity only")
         return json.dumps(agent_service.update_friend_identity(args["friend_id"], args["identity"]), ensure_ascii=False)
     if operation != "create" or set(args) - {"operation", "name", "role", "model", "tools", "skills", "capabilities"}:
-        raise ValueError("invalid friend_create operation or fields")
+        raise ValueError("invalid manage_friend operation or fields")
     if any(key not in args for key in ("name", "role", "model", "tools", "skills")):
         raise ValueError("create requires name, role, model, tools and skills")
     agent = agent_service.create_agent(args["name"], args["role"], model=args.get("model"),

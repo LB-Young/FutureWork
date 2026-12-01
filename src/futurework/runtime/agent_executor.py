@@ -156,20 +156,20 @@ class AgentRuntime:
         system = f"{settings['system_prompt']} 你的名字是{run.name}，职责是{run.role}。"
         if run.agent_id == ASSISTANT and run.scope.kind == ASSISTANT:
             system += ("\n你和其他好友共用 Agent 执行循环。遇到需要专家或群协作的任务时自主调用 delegate_task。"
-                       "用户要求修改好友的长期身份（如主要职责）时，先查询好友 ID，再调用 friend_create 的 update 操作，"
+                       "用户要求修改好友的长期身份（如主要职责）时，先查询好友 ID，再调用 manage_friend 的 update 操作，"
                        "传入 friend_id 和 identity（如 responsibilities）；工具成功后才确认已更新。"
-                       "缺少合适好友时，先用 friend_create 的 create 操作明确设置"
-                       "名字、职责、模型、工具、Skill 和能力；需要新群聊时用 team_create 的 create 操作指定成员和模式。"
-                       "用户要求修改已有群聊时，先查询群 ID，再用 team_create 的 update 操作传入 team_id 和 changes，"
+                       "缺少合适好友时，先用 manage_friend 的 create 操作明确设置"
+                       "名字、职责、模型、工具、Skill 和能力；需要新群聊时用 manage_team 的 create 操作指定成员和模式。"
+                       "用户要求修改已有群聊时，先查询群 ID，再用 manage_team 的 update 操作传入 team_id 和 changes，"
                        "可调整名称、成员、模式、主要职责与协作约定；成功后再确认。"
                        "随后再指派。创建配置必须经过审批。普通问题直接回答。"
                        "只有工具实际返回结果后才能说任务已完成。")
-            if "team_directory" in run.tools and self.agent_service is not None:
-                system += ("\n需要分派任务时，先调用 team_directory，传入任务作为 query，默认 target_kind=all，"
+            if "find_friends_and_teams" in run.tools and self.agent_service is not None:
+                system += ("\n需要分派任务时，先调用 find_friends_and_teams，传入任务作为 query，默认 target_kind=all，"
                            "同时比较相关好友和群聊的 Top K、能力及群成员；只有用户明确限定好友或群聊时才缩小检索类型。"
                            "结合需求选定一个固定目标，再用 delegate_task 的 target_kind 与 target_id 指派。"
                            "检索分数只用于候选排序，不能代替你判断目标是否真能执行。"
-                           "需要列出所有好友或群聊时，调用不带 query 的 team_directory；不要根据旧记忆猜测名单。")
+                           "需要列出所有好友或群聊时，调用不带 query 的 find_friends_and_teams；不要根据旧记忆猜测名单。")
             available_skills = sorted({*self.config["assistant"].get("extensions", {}).get("skills", []),
                                        *(item.rsplit("/", 2)[-2] for item in
                                          self.config.get("installed_extensions", {}).get("skills", []))})
@@ -201,11 +201,11 @@ class AgentRuntime:
             if self.delegation_service is None:
                 grants = tuple(name for name in grants if name != "delegate_task")
             if self.agent_service is None:
-                grants = tuple(name for name in grants if name != "friend_create")
+                grants = tuple(name for name in grants if name != "manage_friend")
             if self.group_service is None:
-                grants = tuple(name for name in grants if name != "team_create")
+                grants = tuple(name for name in grants if name != "manage_team")
             if self.agent_service is None:
-                grants = tuple(name for name in grants if name != "team_directory")
+                grants = tuple(name for name in grants if name != "find_friends_and_teams")
         tools_for_run = ToolRegistry(run.agent_id, grants, self.config,
                                      scope=run.scope, memory_store=self.memory_store,
                                      delegation_service=self.delegation_service,

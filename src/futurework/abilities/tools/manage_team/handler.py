@@ -11,7 +11,7 @@ def run(args: dict, group_service) -> str:
             raise ValueError("update requires team_id and changes only")
         return json.dumps(group_service.update(args["team_id"], args["changes"]), ensure_ascii=False)
     if operation != "create" or set(args) - {"operation", "name", "member_ids", "mode"}:
-        raise ValueError("invalid team_create operation or fields")
+        raise ValueError("invalid manage_team operation or fields")
     if any(key not in args for key in ("name", "member_ids", "mode")):
         raise ValueError("create requires name, member_ids and mode")
     team = group_service.create(args["name"], args["member_ids"], args["mode"])

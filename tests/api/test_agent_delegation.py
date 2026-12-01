@@ -75,7 +75,7 @@ def test_assistant_creates_approved_friend_then_delegates(tmp_path, monkeypatch)
             return ModelResult(tool_calls=[ToolCall("find", "delegate_task", {"request": "请做竞品分析"})])
         if len(tool_outputs) == 1:
             assert "no_matching_friend" in tool_outputs[-1]["content"]
-            return ModelResult(tool_calls=[ToolCall("create", "friend_create", {
+            return ModelResult(tool_calls=[ToolCall("create", "manage_friend", {
                 "name": "竞品专家", "role": "竞品分析", "model": "default_fast",
                 "tools": ["read"], "skills": [], "capabilities": {"analysis.competitor": 0.95}})])
         if len(tool_outputs) == 2:
