@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -44,6 +45,44 @@ def test_manage_plan_validates_update_and_check_outputs(tmp_path):
     invalid = asyncio.run(layer.execute(ToolCall("plan-invalid", "research", scope, "manage_plan", {
         "operation": "check", "step_id": "first", "passed": True, "evidence": "x", "reason": "多余"})))
     assert not invalid.success
+
+
+def test_manage_schedule_lists_without_approval_and_guards_creation(tmp_path):
+    layer, scope, home = _layer(tmp_path, "manage_schedule")
+    listing = asyncio.run(layer.execute(ToolCall("list", "research", scope, "manage_schedule",
+                                                 {"operation": "list"})))
+    assert listing.success and json.loads(listing.content) == []
+    when = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    creation = asyncio.run(layer.execute(ToolCall("create", "research", scope, "manage_schedule",
+                                                  {"operation": "create", "prompt": "提醒整理日报", "run_at": when})))
+    assert creation.error_code == "approval_unavailable"
+    assert not list((home / "data" / "schedules").glob("*.json"))
+    invalid = asyncio.run(layer.execute(ToolCall("invalid", "research", scope, "manage_schedule",
+                                                 {"operation": "list", "prompt": "不应附带任务"})))
+    assert invalid.error_code == "invalid_input"
+    transient = httpx.ConnectError("temporary")
+    assert layer._retryable(ToolCall("retry-list", "research", scope, "manage_schedule",
+                                     {"operation": "list"}), transient)
+    assert not layer._retryable(ToolCall("retry-create", "research", scope, "manage_schedule",
+                                         {"operation": "create", "prompt": "提醒", "run_at": when}), transient)
+
+    class Approve:
+        def request(self, *args):
+            return "approval-1"
+
+        async def wait(self, approval_id):
+            return True
+
+        def still_granted(self, agent_id, name):
+            return True
+
+    layer.approval_store = Approve()
+    created = asyncio.run(layer.execute(ToolCall("approved", "research", scope, "manage_schedule",
+                                                 {"operation": "create", "prompt": "提醒整理日报", "run_at": when})))
+    assert created.success and json.loads(created.content)["status"] == "active"
+    listed = asyncio.run(layer.execute(ToolCall("listed", "research", scope, "manage_schedule",
+                                                {"operation": "list"})))
+    assert json.loads(listed.content)[0]["id"] == json.loads(created.content)["id"]
 
 
 def test_invalid_input_and_missing_grant_never_reach_handler(tmp_path, monkeypatch):

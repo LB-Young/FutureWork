@@ -27,8 +27,7 @@ from futurework.abilities.tools.video_analyze import handler as video_analyze_ha
 from futurework.abilities.tools.video_edit import handler as video_edit_handler
 from futurework.abilities.tools.manage_plan import handler as manage_plan_handler
 from futurework.abilities.tools.read_file import handler as read_handler
-from futurework.abilities.tools.schedule_create import handler as schedule_create_handler
-from futurework.abilities.tools.schedule_list import handler as schedule_list_handler
+from futurework.abilities.tools.manage_schedule import handler as manage_schedule_handler
 from futurework.abilities.tools.load_skill import handler as skill_handler
 from futurework.abilities.tools.skill_create import handler as skill_create_handler
 from futurework.abilities.tools.save_webpage_as_markdown import handler as save_webpage_as_markdown_handler
@@ -115,10 +114,10 @@ SCHEMAS = {
                      "steps": {"type": "array", "items": {"type": "object"}},
                      "reason": {"type": "string"}, "step_id": {"type": "string"},
                      "passed": {"type": "boolean"}, "evidence": {"type": "string"}}, ["operation"]),
-    "schedule_create": ("Schedule a future assistant request with optional repeat interval.",
-                        {"prompt": {"type": "string"}, "run_at": {"type": "string"},
-                         "interval_seconds": {"type": "integer"}}, ["prompt", "run_at"]),
-    "schedule_list": ("List scheduled assistant requests and their status.", {}, []),
+    "manage_schedule": ("Create a future assistant request (operation=create, prompt, run_at, optional interval_seconds) or list saved schedules (operation=list). Creation may require approval; listing does not.",
+                        {"operation": {"type": "string", "enum": ["create", "list"]},
+                         "prompt": {"type": "string"}, "run_at": {"type": "string"},
+                         "interval_seconds": {"type": "integer"}}, ["operation"]),
     "fetch_webpage": ("Fetch public web page text.",
                   {"url": {"type": "string"}, "max_length": {"type": "integer"}}, ["url"]),
     "save_webpage_as_markdown": ("Fetch a public page and save readable Markdown in the workspace.",
@@ -131,7 +130,7 @@ SCHEMAS = {
 
 PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_friend", "manage_team", "find_friends_and_teams"})
 REPLAY_SAFE_TOOLS = frozenset({"calculator", "read_file", "find_files", "search_file_contents",
-                               "search_memory", "load_skill", "fetch_webpage", "schedule_list", "find_friends_and_teams"})
+                               "search_memory", "load_skill", "fetch_webpage", "manage_schedule", "find_friends_and_teams"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,11 +263,10 @@ class ToolRegistry:
                 if self.scope is None:
                     return ToolResult("profile scope is unavailable", False)
                 content = profile_handler.run(arguments, self.config)
-            elif name in {"schedule_create", "schedule_list"}:
+            elif name == "manage_schedule":
                 if self.scope is None:
                     return ToolResult("schedule scope is unavailable", False)
-                handler = schedule_create_handler if name == "schedule_create" else schedule_list_handler
-                content = handler.run(arguments, self.config)
+                content = manage_schedule_handler.run(arguments, self.config)
             elif name == "fetch_webpage":
                 content = await fetch_webpage_handler.run(arguments, self.config)
             elif name == "generate_or_edit_media":

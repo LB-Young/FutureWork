@@ -126,8 +126,8 @@ def test_schedule_persists_and_dispatches_once(tmp_path):
     job = store.create("提醒我整理日报", due)
     assert store.list()[0]["id"] == job["id"]
     config = load_config(home)
-    registry = ToolRegistry("assistant", ["schedule_list"], config, scope=ScopeKey("assistant", "assistant"))
-    assert job["id"] in asyncio.run(registry.execute("schedule_list", {})).content
+    registry = ToolRegistry("assistant", ["manage_schedule"], config, scope=ScopeKey("assistant", "assistant"))
+    assert job["id"] in asyncio.run(registry.execute("manage_schedule", {"operation": "list"})).content
     path = store.directory / f"{job['id']}.json"
     content = path.read_text().replace(due, (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat())
     path.write_text(content)
@@ -139,6 +139,22 @@ def test_schedule_persists_and_dispatches_once(tmp_path):
     assert asyncio.run(store.run_due(dispatch)) == 1
     assert asyncio.run(store.run_due(dispatch)) == 0
     assert seen == ["提醒我整理日报"]
+
+
+def test_existing_schedule_grants_merge_without_duplication(tmp_path):
+    home = ensure_home(tmp_path / "schedule-migration")
+    assistant = home / "agents" / "assistant.toml"
+    assistant.write_text(assistant.read_text(encoding="utf-8").replace(
+        '"manage_schedule"', '"schedule_create", "schedule_list"'), encoding="utf-8")
+    policy = home / "tools.toml"
+    policy.write_text(policy.read_text(encoding="utf-8")
+                      .replace('"manage_schedule"', '"schedule_create"', 1)
+                      .replace('"manage_schedule"', '"schedule_list"', 1), encoding="utf-8")
+    ensure_home(home)
+    config = load_config(home)
+    assert config["assistant"]["tools"].count("manage_schedule") == 1
+    assert config["tool_execution"]["require_approval_for"].count("manage_schedule") == 1
+    assert config["tool_execution"]["retry_read_tools"].count("manage_schedule") == 1
 
 
 def test_default_home_copies_legacy_data_without_overwriting(tmp_path, monkeypatch):

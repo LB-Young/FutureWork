@@ -19,14 +19,13 @@ from futurework.runtime.tool_dispatch import REPLAY_SAFE_TOOLS, SCHEMAS, ToolReg
 
 JSON_OUTPUTS = {"delegate_task": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
                 "search_memory": dict, "manage_plan": dict,
-                "schedule_create": dict, "schedule_list": list, "update_user_profile": str}
+                "manage_schedule": (dict, list), "update_user_profile": str}
 JSON_REQUIRED = {"delegate_task": {"task_id", "status"},
                  "manage_friend": {"id", "name"},
                  "manage_team": {"id", "name", "member_ids", "mode"},
                  "find_friends_and_teams": {"assistant", "friends", "teams", "matches", "query", "target_kind"},
                  "search_memory": {"tier", "scope", "matches"},
-                 "manage_plan": set(),
-                 "schedule_create": {"id", "prompt", "run_at", "status"}}
+                 "manage_plan": set()}
 
 
 class OutputValidationError(ValueError):
@@ -83,6 +82,14 @@ class ToolExecutionLayer:
                 raise ValueError(f"invalid type for {key}")
             if "enum" in properties[key] and value not in properties[key]["enum"]:
                 raise ValueError(f"invalid value for {key}")
+        if call.name == "manage_schedule":
+            keys = set(call.arguments)
+            if call.arguments["operation"] == "list" and keys != {"operation"}:
+                raise ValueError("schedule list takes no other arguments")
+            if call.arguments["operation"] == "create" and (
+                    not {"operation", "prompt", "run_at"}.issubset(keys) or
+                    keys - {"operation", "prompt", "run_at", "interval_seconds"}):
+                raise ValueError("schedule create requires prompt and run_at")
 
     def _validate_output(self, call: ToolCall, result: ToolResult) -> ToolResult:
         """Check result shape and keep model-visible text within the configured budget."""
@@ -104,6 +111,12 @@ class ToolExecutionLayer:
                             else {"id", "status", "evidence"})
                 if not expected.issubset(parsed):
                     raise OutputValidationError("plan output is missing required fields")
+            if call.name == "manage_schedule":
+                if call.arguments["operation"] == "list":
+                    if not isinstance(parsed, list):
+                        raise OutputValidationError("schedule list must return a list")
+                elif not isinstance(parsed, dict) or not {"id", "prompt", "run_at", "status"}.issubset(parsed):
+                    raise OutputValidationError("schedule create output is missing required fields")
             if len(result.content) > self.policy["max_output_chars"]:
                 raise OutputValidationError("structured tool output exceeds configured limit")
         if len(result.content) > self.policy["max_output_chars"]:
@@ -115,6 +128,8 @@ class ToolExecutionLayer:
     def _retryable(self, call: ToolCall, error: Exception) -> bool:
         """Follow Bamboo's transient classification, then require a safe read tool."""
         if call.name not in REPLAY_SAFE_TOOLS or call.name not in self.policy["retry_read_tools"]:
+            return False
+        if call.name == "manage_schedule" and call.arguments.get("operation") != "list":
             return False
         if isinstance(error, httpx.HTTPStatusError):
             status = error.response.status_code
@@ -159,7 +174,10 @@ class ToolExecutionLayer:
             result = ToolResult(f"tool call denied: {type(error).__name__}", False, "invalid_input" if not isinstance(error, PermissionError) else "denied")
             self._audit(call, "deny", result, int((perf_counter() - started) * 1000), error=error)
             return result
-        if (self.require_approval or call.name in {"manage_friend", "manage_team"}) and call.name in self.policy["require_approval_for"]:
+        requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team"})
+                           and call.name in self.policy["require_approval_for"]
+                           and not (call.name == "manage_schedule" and call.arguments["operation"] == "list"))
+        if requires_review:
             if self.approval_store is None:
                 result = ToolResult("tool call requires approval; approval channel unavailable", False, "approval_unavailable")
                 self._audit(call, "ask", result, int((perf_counter() - started) * 1000))

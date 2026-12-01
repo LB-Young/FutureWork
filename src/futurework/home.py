@@ -54,6 +54,8 @@ LEGACY_TOOL_NAMES = {
     "media_generate": "generate_or_edit_media",
     "plan_update": "manage_plan",
     "plan_check": "manage_plan",
+    "schedule_create": "manage_schedule",
+    "schedule_list": "manage_schedule",
 }
 
 

@@ -370,6 +370,7 @@ agent_id = "assistant"
 | `search_memory` | 检索当前作用域的历史 | 先搜索经验 Markdown，未命中再搜索原始消息 JSONL；作用域由运行时限定。 |
 | `update_user_profile` | 补充用户画像 | 仅记录用户明确表达的信息，受 `user.md` 字数限制。 |
 | `manage_plan` | 制定计划或验收步骤 | `operation=update` 提交 `steps`、`reason`；`operation=check` 提交 `step_id`、`passed`、`evidence`，两种操作使用同一作用域计划。 |
+| `manage_schedule` | 创建或查询定时任务 | `operation=create` 按策略审批；`operation=list` 直接查询，只有查询操作可重试。 |
 | `delegate_task` | 向已有好友或群聊指派任务 | 只在小未私聊开放；能力缺失时返回建议，不创建配置。 |
 | `manage_friend` | 创建好友或修改好友长期身份 | 只在小未私聊开放。创建时传入 `operation=create`、名称、职责、模型、工具和 Skill；修改时传入 `operation=update`、`friend_id`、`identity`，后者可含 `role`、`personality`、`responsibilities`、`capabilities_description`、`working_style`。调用前必须审批。修改写入 `memory/agents/<ID>/profile.md`，不改变模型、工具授权或执行器配置。 |
 | `manage_team` | 创建或修改协作群聊 | 只在小未私聊开放。创建传入 `operation=create`、`name`、`member_ids`、`mode`；修改传入 `operation=update`、`team_id` 和 `changes`，可改 `name`、`member_ids`、`mode`、`purpose`、`collaboration_rules`。调用前必须审批；群介绍写入 `memory/teams/<ID>/profile.md`。 |
@@ -389,7 +390,7 @@ agent_id = "assistant"
 
 默认工作区是 `~/.FutureWork/workspace/`。调整 `~/.FutureWork/app.toml` 的 `[tool_runtime] workspace` 可改变路径；同一配置表还控制工具轮数、每轮调用数、文件大小、网页大小、命令超时和输出长度。工具真正执行前会再次检查该 Agent 的 `tools` 授权。文件工具不能通过 `../` 或指向工作区外的符号链接读取外部文件。新建 Agent 的安全默认工具由 `app.toml [permissions] safe_default_tools` 控制；小未、小T、小V分别使用自己的 TOML 工具列表。已有用户目录中的自定义 Agent TOML 不会自动改写。
 
-页面为好友增加 `write`、`edit`、`fetch_webpage`、`save_webpage_as_markdown` 或 `bash` 等高风险工具授权时会产生**配置变更审批**，批准后写回该好友 TOML。模型实际调用工具时，执行层再次检查 Agent ID、会话作用域和授权；`tools.toml [execution] require_approval_for` 列出的工具会产生**单次调用审批**，显示工具名和具体参数。当前默认包含 `write`、`edit`、`bash`、`save_webpage_as_markdown`、`schedule_create`、`skill_create`、`manage_friend`、`manage_team`、媒体生成、视频编辑和 MCP 调用等。用户在待审批区批准后，运行中的调用才继续；拒绝或超时不会执行。审批等待期间如果该 Agent 的授权被撤销，也不会执行。Agent 配置的 `approval = false` 可以跳过普通工具的单次调用审批，但 `manage_friend` 和 `manage_team` 始终需要审批；关闭普通工具审批本身需要走配置变更审批。手工编辑用户自己的 Agent TOML 也可以改变授权，重启后生效。`bash` 还必须额外在 `app.toml` 的 `[tool_runtime]` 中手工开启：
+页面为好友增加 `write`、`edit`、`fetch_webpage`、`save_webpage_as_markdown` 或 `bash` 等高风险工具授权时会产生**配置变更审批**，批准后写回该好友 TOML。模型实际调用工具时，执行层再次检查 Agent ID、会话作用域和授权；`tools.toml [execution] require_approval_for` 列出的工具会产生**单次调用审批**，显示工具名和具体参数。当前默认包含 `write`、`edit`、`bash`、`save_webpage_as_markdown`、`manage_schedule`（仅创建操作）、`skill_create`、`manage_friend`、`manage_team`、媒体生成、视频编辑和 MCP 调用等。用户在待审批区批准后，运行中的调用才继续；拒绝或超时不会执行。审批等待期间如果该 Agent 的授权被撤销，也不会执行。Agent 配置的 `approval = false` 可以跳过普通工具的单次调用审批，但 `manage_friend` 和 `manage_team` 始终需要审批；关闭普通工具审批本身需要走配置变更审批。手工编辑用户自己的 Agent TOML 也可以改变授权，重启后生效。`bash` 还必须额外在 `app.toml` 的 `[tool_runtime]` 中手工开启：
 
 ```toml
 [tool_runtime]
@@ -425,7 +426,7 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 
 `user.md` 首次创建时为空。所有 Agent 的模型提示词都会读取其最多 500 字内容；模型可以调用 `update_user_profile` 追加用户明确表达的稳定信息和偏好，重复事实去重，超出上限拒绝写入。`context.toml [user_profile] max_chars` 可在 1～500 范围内调整。模型不支持工具调用时仍可读取画像，但不会自动更新。
 
-`schedule_create` 支持带时区的 ISO 时间和可选重复间隔，`schedule_list` 查询状态。定时任务保存在 `data/schedules/`，服务运行期间按 `app.toml [schedule] poll_seconds` 扫描，到期后作为小未会话请求执行；服务停止期间不会执行，重新启动后会处理逾期任务。重复间隔不能短于 `min_interval_seconds`。定时任务执行仍依赖已配置的模型。
+`manage_schedule` 使用 `operation=create` 创建定时任务，参数为 `prompt`、带时区的 ISO `run_at` 和可选的 `interval_seconds`；使用 `operation=list` 查询状态。创建按 `tools.toml` 的策略审批，查询不触发审批，失败重试也仅适用于查询。旧 `schedule_create` 和 `schedule_list` 的授权在初始化时合并迁移。定时任务保存在 `data/schedules/`，服务运行期间按 `app.toml [schedule] poll_seconds` 扫描，到期后作为小未会话请求执行；服务停止期间不会执行，重新启动后会处理逾期任务。重复间隔不能短于 `min_interval_seconds`。定时任务执行仍依赖已配置的模型。
 
 **媒体能力：** 小T默认使用文本模型调度 `image_analyze` 和 `generate_or_edit_media`；前者把工作区图片或 HTTPS 图片传给配置的视觉模型，后者按 `image_generation`、`image_edit`、`video_generation` 选择媒体模型。小V默认可用 `generate_or_edit_media` 文生视频、`video_analyze` 抽帧理解工作区视频、`video_edit` 用本机 FFmpeg 裁剪和缩放视频。媒体群可由小未分派给这两个好友。网页输入框的 `＋` 可以上传 PNG、JPEG、WebP、GIF、MP4、MOV 或 WebM；上传后输入框会插入工作区相对路径。图片与视频最大体积、抽帧数、处理超时和 FFmpeg 程序路径由 `media.toml [media]` 控制。视频分析需要系统安装 FFmpeg 和 FFprobe；编辑结果存于用户工作区 `outputs/`。图片编辑的 `image_url` 当前要求提供媒体平台可访问的 URL；本地上传路径仅供图片理解工具读取。
 
