@@ -15,6 +15,7 @@ FutureWork 是一个可以在本机安装和运行的 Agent 团队应用。界�
 - [用户数据目录](#用户数据目录)
 - [页面与接口](#页面与接口)
 - [多种入口与外部 Agent 好友](#多种入口与外部-agent-好友)
+- [外部 Agent 接入 Cookbook](docs/external-agent-cookbook.md)
 - [开发、测试与常见问题](#开发测试与常见问题)
 
 ## 当前能力与边界
@@ -478,6 +479,8 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 运行时按当前模型别名的 `context_window`、`max_output_tokens`（未填写时用 `app.toml [model] max_output_tokens`，与实际模型请求一致）、完整消息和工具定义估算 Token。每个模型都必须在 `models.toml` 中明确填写正整数 `context_window`；旧目录中未改名的内置模型会在初始化时补齐缺失窗口，用户已设置的值不会被覆盖；更换了 `remote_id` 的模型和新建模型需手动设置。达到触发比例或剩余预算阈值时，保留最近消息与完整工具调用轮次，将更早的消息交给当前模型总结为一条摘要；模型失败时使用有限长度的原文摘录。摘要请求也受同一模型窗口限制。摘要仅替换本次模型请求中的旧消息，不会修改 SQLite 历史或 `messages.jsonl`。压缩记录写入当前作用域的 `compactions.jsonl`，保存参与者、源片段起止消息 ID、完整原文、摘要、方法和压缩前后估算量。`[compaction]` 提供触发比例、剩余预算阈值、最近消息数量、压缩轮数和摘要长度等配置；剩余阈值最多取窗口的十分之一，避免小模型始终触发压缩。估算器按 UTF-8 字节数估算，实际平台 Token 计数可能不同；如果固定的系统提示词或最近消息本身超过模型窗口，会明确报错，需要扩大模型窗口或缩短输入。修改配置后重启服务生效。
 
 ## 多种入口与外部 Agent 好友
+
+要接入任意新的外部 Agent，请按[外部 Agent 接入 Cookbook](docs/external-agent-cookbook.md)选择协议、编写好友和执行器 TOML，并完成健康检查与真实对话验证。
 
 四种入口使用同一套消息、任务、群聊和审批服务。Web 入口运行 `futurework serve`；桌面入口使用 `futurework app`，它在本机启动同一服务并用 pywebview 打开原生窗口。桌面依赖随 `pip install -e .` 一同安装。桌面版使用 `app.toml [server]` 中的端口；若端口已经被别的服务占用，先更换端口。桌面窗口与 Web 共享相同的用户目录和消息数据库。
 
