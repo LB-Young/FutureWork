@@ -1,4 +1,11 @@
 .mobile-activity-button{display:none}
 .bubble{white-space:pre-wrap}
+.message-row{min-width:0}
+.message-row:not(.mine)>div:last-child{min-width:0;max-width:calc(100% - 41px);width:fit-content}
+.message-row:not(.mine) .bubble{max-width:100%}
+.message-row .bubble{min-width:0;max-height:33vh;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;word-break:break-word;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.message-row .bubble a{overflow-wrap:anywhere;word-break:break-word}
+.activity-card{min-width:0;overflow:hidden}
+.activity-card p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;max-height:calc(33vh - 120px);overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
 @media(max-width:760px){.mobile-activity-button{display:block}.workspace.expanded .mobile-activity-button{display:none}}
 @media(max-width:600px){.chat-header #agentSettings{font-size:0}.chat-header #agentSettings:first-letter{font-size:16px}.chat-header .mobile-activity-button{font-size:12px}}
