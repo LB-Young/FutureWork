@@ -41,6 +41,19 @@ LEGACY_TOOL_NAMES = {
     "friend_create": "manage_friend",
     "team_create": "manage_team",
     "team_directory": "find_friends_and_teams",
+    "read": "read_file",
+    "glob": "find_files",
+    "glob_files": "find_files",
+    "grep": "search_file_contents",
+    "grep_files": "search_file_contents",
+    "skill_load": "load_skill",
+    "memory_search": "search_memory",
+    "user_profile_update": "update_user_profile",
+    "web_fetch": "fetch_webpage",
+    "url_to_md": "save_webpage_as_markdown",
+    "media_generate": "generate_or_edit_media",
+    "plan_update": "manage_plan",
+    "plan_check": "manage_plan",
 }
 
 
@@ -65,8 +78,12 @@ def migrate_tool_names(home: Path) -> None:
                 if key not in section:
                     continue
                 names = list(section[key])
+                if (path.name == "app.toml" and key == "approval_required_tools"
+                        and any(name in names for name in ("glob_files", "grep_files"))):
+                    # Retired file aliases were never default-grantable tools.
+                    names = [name for name in names if name not in {"read_file", "glob_files", "grep_files"}]
                 renamed = list(dict.fromkeys(LEGACY_TOOL_NAMES.get(name, name) for name in names))
-                if renamed != names:
+                if renamed != list(section[key]):
                     section[key] = renamed
                     changed = True
         if changed:

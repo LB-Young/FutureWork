@@ -75,11 +75,11 @@ class ToolApprovalStore:
         """Recheck the current Agent grant after a potentially long approval wait."""
         if agent_id == "assistant":
             grants = set(self.config["assistant"].get("tools", []))
-            grants.update({"memory_search", "user_profile_update"})
+            grants.update({"search_memory", "update_user_profile"})
             return tool_name in grants
         agent = self.database.agent(agent_id)
         return bool(agent and agent["status"] == "active" and
-                    (tool_name in agent["tools"] or tool_name in {"memory_search", "user_profile_update"}))
+                    (tool_name in agent["tools"] or tool_name in {"search_memory", "update_user_profile"}))
 
     def cancel(self, approval_id: str) -> None:
         """Close a pending approval when its tool execution is cancelled."""

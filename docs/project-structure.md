@@ -21,7 +21,7 @@
 
 `pip install -e .` 负责安装包和命令入口。**首次执行 `futurework init` 或 `futurework serve` 时自动创建 `~/.FutureWork/`**；`serve` 内部先执行幂等初始化，再加载配置。这样普通安装、可编辑安装和升级都遵循相同规则，安装器不会在构建阶段改写用户目录。`futurework init` 用于希望启动前先检查或手工编辑配置的用户；`futurework paths` 显示实际路径。用 `FUTUREWORK_HOME` 或 `--home` 指定另一目录时，初始化和读取都只作用于该目录。
 
-当前实现将内置能力统一放在 `abilities/`，包含 `tools`、`skills`、`mcp`、`workflows`、`friends`、`teams` 六类。全新用户目录预置小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群；旧 `~/.futurework` 存在且新目录缺失时先复制，再补齐缺失文件。用户侧也创建 `abilities/` 同样的六类目录，新增好友/群配置参与启动加载。**唯一内置 Skill 是 `skill-creator`**，默认加载到小未，调用 `skill_create` 时仍需审批；动态计划由 `plan_update` 和 `plan_check` 工具承担。`user.md` 初始为空，所有 Agent 提示词读取至多 500 字；模型可通过受限工具追加明确的用户事实。定时任务保存在 `data/schedules/`，服务运行时轮询。图片好友已接通图片上传、视觉模型和媒体工具；视频好友已接通文生视频、关键帧理解和本地裁剪缩放工具。声明式 Agent Workflow 和本机 MCP stdio 工具已接入，权限仍由好友配置和工具审批层控制。
+当前实现将内置能力统一放在 `abilities/`，包含 `tools`、`skills`、`mcp`、`workflows`、`friends`、`teams` 六类。全新用户目录预置小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群；旧 `~/.futurework` 存在且新目录缺失时先复制，再补齐缺失文件。用户侧也创建 `abilities/` 同样的六类目录，新增好友/群配置参与启动加载。**唯一内置 Skill 是 `skill-creator`**，默认加载到小未，调用 `skill_create` 时仍需审批；动态计划由 `manage_plan` 工具承担。`user.md` 初始为空，所有 Agent 提示词读取至多 500 字；模型可通过受限工具追加明确的用户事实。定时任务保存在 `data/schedules/`，服务运行时轮询。图片好友已接通图片上传、视觉模型和媒体工具；视频好友已接通文生视频、关键帧理解和本地裁剪缩放工具。声明式 Agent Workflow 和本机 MCP stdio 工具已接入，权限仍由好友配置和工具审批层控制。
 
 首次初始化只复制缺失的内置示例，不覆盖用户已有 TOML、Skill、Workflow、MCP 或记忆。旧版本升级不自动重置用户配置；需要迁移时先备份、校验 schema，再原子写入。用户目录权限默认仅当前用户可读写。初始化失败时给出具体文件路径和原因，不允许带着半套配置启动。
 
@@ -64,7 +64,7 @@
 
 `agents/assistant.md`、`memory/agents/<agent_id>/profile.md`、`memory/teams/<team_id>/profile.md` 是可人工维护的长期介绍。仅缺失时从 TOML 生成，不覆盖已有 Markdown。小未的个人对话和群中控都会加载所有人物、群聊介绍全文，供模型理解团队背景。当前启用的好友、群聊及群成员关系由小未私聊中的 `find_friends_and_teams` 工具按需查询数据库，不额外拼接名单到提示词中；该工具不读取任何会话消息。无 query 时返回全部当前身份，有 query 时对名称、职责、能力键、介绍 Markdown 和群成员职责计算可配置的 TF-IDF 文本相似度及覆盖率，返回 Top K 候选及分数。小未应选择固定好友或群 ID 再调用 `delegate_task`；旧的自动分派路径仍由 `TaskPlanner` 按关键词和能力分值规则匹配好友，不自动选群聊。个人对话只加载小未的私聊经验，群中控只加载当前群经验。好友私聊只加载该好友介绍与经验；群成员加载自己的介绍、当前群介绍和群经验，不加载其私聊经验。这是当前提示词可见性规则；后续更细的分享、检索、压缩、删除和多进程写入协调仍按目标架构扩展。
 
-**当前检索与压缩：** `MemoryRetriever` 的 `memory_search` 先查当前人物的经验 Markdown，群成员继而查当前群索引和其他成员经验，未命中才查当前作用域的 JSONL。小未可显式指定已有群 ID；好友私聊不能跨作用域。`ContextCompactor` 对完整模型请求作保守 Token 估算，以模型别名的窗口和输出上限或 `[compaction]` 默认值决定触发；旧消息只选择不会拆散工具调用与结果的前缀，最近消息保持原样。模型摘要失败时使用有界摘录，摘要只参与本次请求，原始 SQLite/JSONL 不改写；每次有收益的压缩追加到当前作用域的 `compactions.jsonl`，保留源消息 ID 与原文哈希。当前不是精确 tokenizer，跨请求尚未复用已有压缩摘要。
+**当前检索与压缩：** `MemoryRetriever` 的 `search_memory` 先查当前人物的经验 Markdown，群成员继而查当前群索引和其他成员经验，未命中才查当前作用域的 JSONL。小未可显式指定已有群 ID；好友私聊不能跨作用域。`ContextCompactor` 对完整模型请求作保守 Token 估算，以模型别名的窗口和输出上限或 `[compaction]` 默认值决定触发；旧消息只选择不会拆散工具调用与结果的前缀，最近消息保持原样。模型摘要失败时使用有界摘录，摘要只参与本次请求，原始 SQLite/JSONL 不改写；每次有收益的压缩追加到当前作用域的 `compactions.jsonl`，保留源消息 ID 与原文哈希。当前不是精确 tokenizer，跨请求尚未复用已有压缩摘要。
 
 **当前工具执行层：** `AgentRuntime` 把模型请求的每次工具调用封装为 `ToolCall`，交给 `ToolExecutionLayer`。该层按固定的 Agent/Scope、授权快照和 schema 验证参数，按 `tools.toml [execution]` 判断单次调用审批，必要时在现有审批列表创建带完整参数的请求并等待用户决定。审批通过后再查一次当前 Agent 授权，然后调用 `ToolRegistry` 分发到 `abilities/tools/<name>/handler.py`。输出按文本或结构化 JSON 校验并限制长度；临时 HTTP/网络/系统故障按 Bamboo 的分类只对可重放读工具在预算内重试，写类操作不自动重放。作用域内 `tool_calls.jsonl` 记录决策、哈希、尝试类别和结果；审批超时或进程退出不会自动恢复悬置的模型调用。
 
@@ -98,7 +98,7 @@ FutureWork/
 │   │   │   ├── calculator/
 │   │   │   │   ├── manifest.toml    # ID、版本、参数 schema、风险和入口
 │   │   │   │   └── handler.py       # Python 工具实现
-│   │   │   └── web_fetch/           # 经过地址检查的公共网页抓取
+│   │   │   └── fetch_webpage/           # 经过地址检查的公共网页抓取
 │   │   ├── skills/
 │   │   │   └── research-brief/
 │   │   │       ├── manifest.toml    # 依赖、适用 Runtime、输入和资源声明
@@ -166,7 +166,7 @@ FutureWork/
 │   │   ├── registry.py              # 内置与已安装扩展的统一索引、版本固定
 │   │   ├── installer.py             # 下载/导入、校验、暂存、原子安装与回滚
 │   │   ├── resolver.py              # 为一次 Runtime 运行解析允许的扩展快照
-│   │   ├── skill_loader.py          # 加载 SKILL.md 与资源，不隐式执行代码
+│   │   ├── load_skiller.py          # 加载 SKILL.md 与资源，不隐式执行代码
 │   │   ├── mcp_client.py            # MCP 发现、连接、schema 与超时控制
 │   │   └── workflow_runner.py       # 校验并调度声明式工作流 DAG
 │   ├── services/
@@ -251,7 +251,7 @@ temperature = 0.4                   # 覆盖全局默认值；可省略
 "analysis.summary" = 0.80
 
 [permissions]
-tools = ["abilities/web_fetch@1.0.0"]
+tools = ["abilities/fetch_webpage@1.0.0"]
 approval_policy = "standard"       # 引用 tools.toml 中的策略
 data_scopes = ["user_shared_files"]
 

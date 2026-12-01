@@ -7,7 +7,7 @@ personality = "有创意、重视细节和可用性。"
 responsibilities = "设计产品体验、界面布局与视觉表达。"
 kind = "friend"
 status = "active"
-tools = ["calculator", "read", "glob", "grep", "skill_load"]
+tools = ["calculator", "read_file", "find_files", "search_file_contents", "load_skill"]
 
 [model]
 id = "default_fast"

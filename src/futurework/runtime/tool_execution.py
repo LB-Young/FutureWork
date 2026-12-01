@@ -18,14 +18,14 @@ from futurework.runtime.tool_dispatch import REPLAY_SAFE_TOOLS, SCHEMAS, ToolReg
 
 
 JSON_OUTPUTS = {"delegate_task": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
-                "memory_search": dict, "plan_update": dict, "plan_check": dict,
-                "schedule_create": dict, "schedule_list": list, "user_profile_update": str}
+                "search_memory": dict, "manage_plan": dict,
+                "schedule_create": dict, "schedule_list": list, "update_user_profile": str}
 JSON_REQUIRED = {"delegate_task": {"task_id", "status"},
                  "manage_friend": {"id", "name"},
                  "manage_team": {"id", "name", "member_ids", "mode"},
                  "find_friends_and_teams": {"assistant", "friends", "teams", "matches", "query", "target_kind"},
-                 "memory_search": {"tier", "scope", "matches"},
-                 "plan_update": {"steps"}, "plan_check": {"id", "status", "evidence"},
+                 "search_memory": {"tier", "scope", "matches"},
+                 "manage_plan": set(),
                  "schedule_create": {"id", "prompt", "run_at", "status"}}
 
 
@@ -99,6 +99,11 @@ class ToolExecutionLayer:
                 raise OutputValidationError("tool JSON output has the wrong shape")
             if call.name in JSON_REQUIRED and not JSON_REQUIRED[call.name].issubset(parsed):
                 raise OutputValidationError("tool JSON output is missing required fields")
+            if call.name == "manage_plan":
+                expected = ({"steps"} if call.arguments.get("operation") == "update"
+                            else {"id", "status", "evidence"})
+                if not expected.issubset(parsed):
+                    raise OutputValidationError("plan output is missing required fields")
             if len(result.content) > self.policy["max_output_chars"]:
                 raise OutputValidationError("structured tool output exceeds configured limit")
         if len(result.content) > self.policy["max_output_chars"]:

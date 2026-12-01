@@ -33,7 +33,7 @@ FutureWork 是一个可以在本机安装和运行的 Agent 团队应用。界�
 | 数据与记忆 | 消息、任务、审批、已读位置和事件保存在 SQLite；提交后的消息按小未、好友、群聊分别镜像为原始 JSONL，并生成有来源标记的 Markdown 经验。好友与群聊的长期身份分别位于 `memory/agents/<ID>/profile.md`、`memory/teams/<ID>/profile.md`；小未介绍位于 `agents/assistant.md`。 |
 | 页面 | 支持好友与群聊切换、最近消息、全部消息、待审批筛选、Agent 配置和任务状态查看。 |
 
-页面现在只列出有执行器的工具。`read_file`、`glob_files`、`grep_files` 是兼容旧配置的别名；新配置使用 `read`、`glob`、`grep`。模型运行时另有只读的 `memory_search`，按当前作用域检索记忆。图片理解、生成与编辑、文生视频、视频关键帧理解、本地裁剪与缩放、声明式 Agent Workflow 以及用户启用的 MCP stdio 工具已接入；浏览器自动化、BKN、LSP 和生成式视频编辑尚未接入。Skill 的 `SKILL.md` 可以作为 Agent 的方法说明加载到提示词中，但安装 Skill 不会自动授予工具。小未调用 `delegate_task` 时，分派的步骤在当前请求中执行并保存；重启时旧版未完成的分派任务会标记失败，不会盲目重放可能已生效的操作。
+页面现在只列出有执行器的工具。`read_file`、`find_files`、`search_file_contents` 是唯一的工作区读取、找文件与搜内容工具；初始化会迁移旧工具授权名。模型运行时另有只读的 `search_memory`，按当前作用域检索记忆。图片理解、生成与编辑、文生视频、视频关键帧理解、本地裁剪与缩放、声明式 Agent Workflow 以及用户启用的 MCP stdio 工具已接入；浏览器自动化、BKN、LSP 和生成式视频编辑尚未接入。Skill 的 `SKILL.md` 可以作为 Agent 的方法说明加载到提示词中，但安装 Skill 不会自动授予工具。小未调用 `delegate_task` 时，分派的步骤在当前请求中执行并保存；重启时旧版未完成的分派任务会标记失败，不会盲目重放可能已生效的操作。
 
 ## 安装与首次运行
 
@@ -326,7 +326,7 @@ id = "ollama_local"
 创建好友时可以指定 `name`、`role`、已配置的 `model` 别名、`tools` 列表、`skills` 列表和能力熟练度映射 `capabilities`；创建结果会写入 `~/.FutureWork/abilities/friends/<ID>.toml`，Skill 写入同一文件的 `[extensions] skills`。例如调用 `POST /api/v1/agents` 时提交：
 
 ```json
-{"name":"本地研究员","role":"竞品研究","model":"ollama_qwen3","tools":["read","grep"],"skills":[],"capabilities":{"analysis.competitor":0.9}}
+{"name":"本地研究员","role":"竞品研究","model":"ollama_qwen3","tools":["read_file","search_file_contents"],"skills":[],"capabilities":{"analysis.competitor":0.9}}
 ```
 
 群聊可通过 `POST /api/v1/groups` 提交 `{"name":"研究群","member_ids":["好友ID"],"mode":"swarm"}`。`manage_friend` 和 `manage_team` 使用同一创建服务和配置校验；前者不能使用未在 `models.toml` 配置的模型或未安装的 Skill，后者只能选择已有且可用的好友。
@@ -361,29 +361,35 @@ agent_id = "assistant"
 | 工具名 | 能力 | 约束 |
 | --- | --- | --- |
 | `calculator` | 基础算术 | 只解析受限算术表达式，不执行 Python 代码。 |
-| `read` | 读取 UTF-8 文本文件 | 仅在配置的工作区内读取，支持起始行与行数限制。 |
-| `glob` | 按文件名模式枚举文件 | 仅在工作区内搜索，限制扫描量和返回数量。 |
-| `grep` | 在工作区文本中查找正则表达式 | 限制单文件大小、扫描量和返回长度。 |
+| `read_file` | 读取 UTF-8 文本文件 | 仅在配置的工作区内读取，支持起始行与行数限制。 |
+| `find_files` | 按文件名模式枚举文件 | 仅在工作区内搜索，限制扫描量和返回数量。 |
+| `search_file_contents` | 在工作区文本中查找正则表达式 | 限制单文件大小、扫描量和返回长度。 |
 | `write` | 创建或覆盖 UTF-8 文件 | 只能写入工作区，使用原子替换；新增授权需要配置审批。 |
 | `edit` | 精确替换已有文件的文本 | 支持一次替换与多处全量匹配替换；新增授权需要配置审批。 |
-| `skill_load` | 读取完整 Skill 说明 | 只读取当前 Agent 已在 `[extensions]` 启用的 Skill。 |
+| `load_skill` | 读取完整 Skill 说明 | 只读取当前 Agent 已在 `[extensions]` 启用的 Skill。 |
+| `search_memory` | 检索当前作用域的历史 | 先搜索经验 Markdown，未命中再搜索原始消息 JSONL；作用域由运行时限定。 |
+| `update_user_profile` | 补充用户画像 | 仅记录用户明确表达的信息，受 `user.md` 字数限制。 |
+| `manage_plan` | 制定计划或验收步骤 | `operation=update` 提交 `steps`、`reason`；`operation=check` 提交 `step_id`、`passed`、`evidence`，两种操作使用同一作用域计划。 |
 | `delegate_task` | 向已有好友或群聊指派任务 | 只在小未私聊开放；能力缺失时返回建议，不创建配置。 |
 | `manage_friend` | 创建好友或修改好友长期身份 | 只在小未私聊开放。创建时传入 `operation=create`、名称、职责、模型、工具和 Skill；修改时传入 `operation=update`、`friend_id`、`identity`，后者可含 `role`、`personality`、`responsibilities`、`capabilities_description`、`working_style`。调用前必须审批。修改写入 `memory/agents/<ID>/profile.md`，不改变模型、工具授权或执行器配置。 |
 | `manage_team` | 创建或修改协作群聊 | 只在小未私聊开放。创建传入 `operation=create`、`name`、`member_ids`、`mode`；修改传入 `operation=update`、`team_id` 和 `changes`，可改 `name`、`member_ids`、`mode`、`purpose`、`collaboration_rules`。调用前必须审批；群介绍写入 `memory/teams/<ID>/profile.md`。 |
 | `find_friends_and_teams` | 列出全部好友、群聊，或按任务相似度检索 Top K 候选 | 只在小未私聊开放；从数据库及对应人物/群介绍读取当前身份与能力，不读取对话内容。 |
-| `web_fetch` | 读取公共网页文本 | 拒绝本地/私有 IP，每次跳转重新检查目标地址，限制响应大小、跳转次数和时长；新增授权需要配置审批。 |
-| `url_to_md` | 把公共网页可见文本保存为 Markdown | 仅保存至工作区；新增授权需要配置审批。 |
+| `fetch_webpage` | 读取公共网页文本 | 拒绝本地/私有 IP，每次跳转重新检查目标地址，限制响应大小、跳转次数和时长；新增授权需要配置审批。 |
+| `save_webpage_as_markdown` | 把公共网页可见文本保存为 Markdown | 仅保存至工作区；新增授权需要配置审批。 |
+| `generate_or_edit_media` | 生成图片、编辑图片或生成视频 | 通过 `kind` 选择任务类型；模型和输出由媒体配置控制。 |
 | `bash` | 在工作区目录执行 POSIX shell 命令 | 需 Agent 授权且 `[tool_runtime] allow_shell = true`；限制超时和回传输出。**当前没有操作系统沙箱**，开启后命令仍可能访问工作区外的本机资源。 |
 
 `find_friends_and_teams` 不传参数（`{}`）时返回全部启用的好友与群聊；可传 `target_kind = "agent"` 或 `"group"` 只列一类。检索时传入任务描述、候选类型和数量，例如 `{"query":"生成图片和视频","target_kind":"all","top_k":3}`。返回结构始终包含 `assistant`、`query`、`target_kind`、`friends`、`teams`、`matches`：列出全部时填写 `friends`／`teams`，检索时只填写 `matches`；每条候选包含 `kind`、`id`、名称、职责、能力熟练度，群聊还包含模式、用途及成员，检索结果额外给出 `score`。候选的 `kind` 值直接对应 `delegate_task` 的 `target_kind`（`agent` 或 `group`）；小未选定目标后，将它的 `id` 作为 `target_id` 分派。
 
 旧版工具名 `friend_create`、`team_create`、`team_directory` 分别改为 `manage_friend`、`manage_team`、`find_friends_and_teams`。运行 `futurework init` 时会迁移用户 TOML 中的旧工具授权和审批配置，并保留其他设置；更新正在运行的服务需重启。
 
+文件工具只保留 `read_file`、`find_files`、`search_file_contents` 三个入口；旧 `read`、`glob`、`grep` 及其重复别名会迁移到对应入口。旧 `plan_update` 和 `plan_check` 合并为 `manage_plan`，使用 `operation` 区分更新和验收。`skill_load`、`memory_search`、`user_profile_update`、`web_fetch`、`url_to_md`、`media_generate` 也分别改名为表中的 `load_skill`、`search_memory`、`update_user_profile`、`fetch_webpage`、`save_webpage_as_markdown`、`generate_or_edit_media`。初始化会迁移现有好友的工具授权和 `app.toml`／`tools.toml` 中的工具名，并去掉合并后的重复授权；历史 JSONL 不改写。
+
 当前相似度是**本地文本检索**：对名称、职责、能力键、人物/群聊介绍和群成员职责计算中英文词项的 TF-IDF 余弦相似度，并加入查询词覆盖率。它不调用向量模型，也不证明候选具备运行所需的模型或工具权限。`~/.FutureWork/app.toml` 的 `[directory_search]` 可调整默认和最大 `top_k`、最低分、介绍文件读取上限、字段权重与覆盖率权重；未写该表时使用包内默认值。配置修改后重启服务。
 
 默认工作区是 `~/.FutureWork/workspace/`。调整 `~/.FutureWork/app.toml` 的 `[tool_runtime] workspace` 可改变路径；同一配置表还控制工具轮数、每轮调用数、文件大小、网页大小、命令超时和输出长度。工具真正执行前会再次检查该 Agent 的 `tools` 授权。文件工具不能通过 `../` 或指向工作区外的符号链接读取外部文件。新建 Agent 的安全默认工具由 `app.toml [permissions] safe_default_tools` 控制；小未、小T、小V分别使用自己的 TOML 工具列表。已有用户目录中的自定义 Agent TOML 不会自动改写。
 
-页面为好友增加 `write`、`edit`、`web_fetch`、`url_to_md` 或 `bash` 等高风险工具授权时会产生**配置变更审批**，批准后写回该好友 TOML。模型实际调用工具时，执行层再次检查 Agent ID、会话作用域和授权；`tools.toml [execution] require_approval_for` 列出的工具会产生**单次调用审批**，显示工具名和具体参数。当前默认包含 `write`、`edit`、`bash`、`url_to_md`、`schedule_create`、`skill_create`、`manage_friend`、`manage_team`、媒体生成、视频编辑和 MCP 调用等。用户在待审批区批准后，运行中的调用才继续；拒绝或超时不会执行。审批等待期间如果该 Agent 的授权被撤销，也不会执行。Agent 配置的 `approval = false` 可以跳过普通工具的单次调用审批，但 `manage_friend` 和 `manage_team` 始终需要审批；关闭普通工具审批本身需要走配置变更审批。手工编辑用户自己的 Agent TOML 也可以改变授权，重启后生效。`bash` 还必须额外在 `app.toml` 的 `[tool_runtime]` 中手工开启：
+页面为好友增加 `write`、`edit`、`fetch_webpage`、`save_webpage_as_markdown` 或 `bash` 等高风险工具授权时会产生**配置变更审批**，批准后写回该好友 TOML。模型实际调用工具时，执行层再次检查 Agent ID、会话作用域和授权；`tools.toml [execution] require_approval_for` 列出的工具会产生**单次调用审批**，显示工具名和具体参数。当前默认包含 `write`、`edit`、`bash`、`save_webpage_as_markdown`、`schedule_create`、`skill_create`、`manage_friend`、`manage_team`、媒体生成、视频编辑和 MCP 调用等。用户在待审批区批准后，运行中的调用才继续；拒绝或超时不会执行。审批等待期间如果该 Agent 的授权被撤销，也不会执行。Agent 配置的 `approval = false` 可以跳过普通工具的单次调用审批，但 `manage_friend` 和 `manage_team` 始终需要审批；关闭普通工具审批本身需要走配置变更审批。手工编辑用户自己的 Agent TOML 也可以改变授权，重启后生效。`bash` 还必须额外在 `app.toml` 的 `[tool_runtime]` 中手工开启：
 
 ```toml
 [tool_runtime]
@@ -413,15 +419,15 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 
 ### 内置能力、Skill 创建与用户画像
 
-包内 `src/futurework/abilities/` 统一存放六类内置资源：`tools/`、`skills/`、`mcp/`、`workflows/`、`friends/`、`teams/`。每个可用工具目录都有 `manifest.toml` 和真正执行的 `handler.py`，例如 `tools/read/handler.py` 读取工作区文件、`tools/grep/handler.py` 搜索内容、`tools/bash/handler.py` 执行受限命令、`tools/memory_search/handler.py` 执行分层记忆检索。网页抓取、网页转 Markdown、Skill 加载、计划更新/验收、定时任务创建/查询和用户画像追加也各有执行脚本；共享的路径约束与原子写入放在 `tools/common.py`，计划和定时任务持久化放在 `tools/management.py`、`tools/schedule.py`。`runtime/tool_dispatch.py` 负责工具 schema 和处理器分发；模型调用统一经过工具执行层。未实现的网页搜索占位工具已从内置工具目录移除。
+包内 `src/futurework/abilities/` 统一存放六类内置资源：`tools/`、`skills/`、`mcp/`、`workflows/`、`friends/`、`teams/`。每个可用工具目录都有 `manifest.toml` 和真正执行的 `handler.py`，例如 `tools/read/handler.py` 读取工作区文件、`tools/grep/handler.py` 搜索内容、`tools/bash/handler.py` 执行受限命令、`tools/search_memory/handler.py` 执行分层记忆检索。网页抓取、网页转 Markdown、Skill 加载、计划更新/验收、定时任务创建/查询和用户画像追加也各有执行脚本；共享的路径约束与原子写入放在 `tools/common.py`，计划和定时任务持久化放在 `tools/management.py`、`tools/schedule.py`。`runtime/tool_dispatch.py` 负责工具 schema 和处理器分发；模型调用统一经过工具执行层。未实现的网页搜索占位工具已从内置工具目录移除。
 
-全新初始化复制小未、小T、小V、Codex、OpenClaw、Claude Code 的好友配置和媒体群配置。随包提供的 Skill **只有 `skill-creator`**，小未默认加载它；小未可在用户提出创建可复用技能时调用 `skill_create`，经单次审批后写入 `~/.FutureWork/abilities/skills/<ID>/`。创建后不会自动授予任何 Agent 使用权，仍需在该 Agent TOML 的 `[extensions] skills` 中启用。Skill 的触发边界、目录结构和验收步骤参考 Bamboo 的 skill-creator，并针对 FutureWork 的权限和用户目录调整。`skill_create` 的名称和内容长度上限由 `extensions.toml [skill_creator]` 控制；创建或改进 Skill 的请求由小未直接处理，识别词可在 `app.toml [assistant_routing]` 调整。动态计划现在是 `plan_update`、`plan_check` 两个内置工具，不再是随包 Skill；计划按作用域和执行者存在 `data/plans/`。旧版小未若仍只引用已移除的 `dynamic_plan`，初始化会把该引用迁移为 `skill-creator` 并加入创建工具；其他自定义 Skill 不会被删除。升级自旧版本时，用户目录里已有的研究、设计等 TOML 和历史记录也不会被自动删除；若希望界面只保留三位默认 Agent，请先核对其会话与记忆，再自行移走旧示例配置并重启。
+全新初始化复制小未、小T、小V、Codex、OpenClaw、Claude Code 的好友配置和媒体群配置。随包提供的 Skill **只有 `skill-creator`**，小未默认加载它；小未可在用户提出创建可复用技能时调用 `skill_create`，经单次审批后写入 `~/.FutureWork/abilities/skills/<ID>/`。创建后不会自动授予任何 Agent 使用权，仍需在该 Agent TOML 的 `[extensions] skills` 中启用。Skill 的触发边界、目录结构和验收步骤参考 Bamboo 的 skill-creator，并针对 FutureWork 的权限和用户目录调整。`skill_create` 的名称和内容长度上限由 `extensions.toml [skill_creator]` 控制；创建或改进 Skill 的请求由小未直接处理，识别词可在 `app.toml [assistant_routing]` 调整。动态计划现在是 `manage_plan` 一个内置工具（通过 `operation=update/check` 区分操作），不再是随包 Skill；计划按作用域和执行者存在 `data/plans/`。旧版小未若仍只引用已移除的 `dynamic_plan`，初始化会把该引用迁移为 `skill-creator` 并加入创建工具；其他自定义 Skill 不会被删除。升级自旧版本时，用户目录里已有的研究、设计等 TOML 和历史记录也不会被自动删除；若希望界面只保留三位默认 Agent，请先核对其会话与记忆，再自行移走旧示例配置并重启。
 
-`user.md` 首次创建时为空。所有 Agent 的模型提示词都会读取其最多 500 字内容；模型可以调用 `user_profile_update` 追加用户明确表达的稳定信息和偏好，重复事实去重，超出上限拒绝写入。`context.toml [user_profile] max_chars` 可在 1～500 范围内调整。模型不支持工具调用时仍可读取画像，但不会自动更新。
+`user.md` 首次创建时为空。所有 Agent 的模型提示词都会读取其最多 500 字内容；模型可以调用 `update_user_profile` 追加用户明确表达的稳定信息和偏好，重复事实去重，超出上限拒绝写入。`context.toml [user_profile] max_chars` 可在 1～500 范围内调整。模型不支持工具调用时仍可读取画像，但不会自动更新。
 
 `schedule_create` 支持带时区的 ISO 时间和可选重复间隔，`schedule_list` 查询状态。定时任务保存在 `data/schedules/`，服务运行期间按 `app.toml [schedule] poll_seconds` 扫描，到期后作为小未会话请求执行；服务停止期间不会执行，重新启动后会处理逾期任务。重复间隔不能短于 `min_interval_seconds`。定时任务执行仍依赖已配置的模型。
 
-**媒体能力：** 小T默认使用文本模型调度 `image_analyze` 和 `media_generate`；前者把工作区图片或 HTTPS 图片传给配置的视觉模型，后者按 `image_generation`、`image_edit`、`video_generation` 选择媒体模型。小V默认可用 `media_generate` 文生视频、`video_analyze` 抽帧理解工作区视频、`video_edit` 用本机 FFmpeg 裁剪和缩放视频。媒体群可由小未分派给这两个好友。网页输入框的 `＋` 可以上传 PNG、JPEG、WebP、GIF、MP4、MOV 或 WebM；上传后输入框会插入工作区相对路径。图片与视频最大体积、抽帧数、处理超时和 FFmpeg 程序路径由 `media.toml [media]` 控制。视频分析需要系统安装 FFmpeg 和 FFprobe；编辑结果存于用户工作区 `outputs/`。图片编辑的 `image_url` 当前要求提供媒体平台可访问的 URL；本地上传路径仅供图片理解工具读取。
+**媒体能力：** 小T默认使用文本模型调度 `image_analyze` 和 `generate_or_edit_media`；前者把工作区图片或 HTTPS 图片传给配置的视觉模型，后者按 `image_generation`、`image_edit`、`video_generation` 选择媒体模型。小V默认可用 `generate_or_edit_media` 文生视频、`video_analyze` 抽帧理解工作区视频、`video_edit` 用本机 FFmpeg 裁剪和缩放视频。媒体群可由小未分派给这两个好友。网页输入框的 `＋` 可以上传 PNG、JPEG、WebP、GIF、MP4、MOV 或 WebM；上传后输入框会插入工作区相对路径。图片与视频最大体积、抽帧数、处理超时和 FFmpeg 程序路径由 `media.toml [media]` 控制。视频分析需要系统安装 FFmpeg 和 FFprobe；编辑结果存于用户工作区 `outputs/`。图片编辑的 `image_url` 当前要求提供媒体平台可访问的 URL；本地上传路径仅供图片理解工具读取。
 
 `models.toml` 已包含 Bamboo 对应的阿里云万相文生图、图片编辑、文生视频、OpenRouter 图片模型和阿里云 Qwen-VL 视觉模型。`media.toml [media.aliases]` 按能力选择模型别名。阿里云媒体任务使用异步提交和限时轮询，返回任务 ID 与结果 URL；OpenRouter 图片接口返回的 `b64_json` 会保存到 `~/.FutureWork/data/media/`，并提供 `/api/v1/artifacts/media/<文件名>` 供本地页面预览。FFmpeg 编辑产物可从 `/api/v1/artifacts/outputs/<文件名>` 预览。云平台若返回 URL，当前直接显示 URL，不自动下载远程文件。轮询超时会返回 `PENDING` 和任务 ID；可以在平台侧继续查询。视频理解基于少量关键帧，不能理解完整音轨和逐帧动作；视频编辑当前仅支持本地裁剪和可选缩放，不提供生成式重绘。
 
@@ -478,7 +484,7 @@ Workflow 可以放在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`，�
 
 ### 记忆检索与长上下文压缩
 
-模型可调用 `memory_search(query, limit?, group_id?)`。小未和好友私聊先搜索各自的 `experiences.md`，没有相关命中再查各自的 `messages.jsonl`。群聊成员先查本群 `topics/*/<成员ID>.md`，再查 `overview.md` 和本群其他成员的经验文件；索引命中时会附带话题下的成员经验。仍未命中时，先查本人在本群的原始消息，再查本群全部原始消息。返回值是 JSON，包含命中层级、文件相对路径、内容、评分和可用的源消息 ID。好友私聊无法指定其他群；小未私聊只有明确指定已配置的群 ID 才能检索该群。当前检索为关键词匹配，不是向量语义搜索；中文用连续双字片段匹配。`context.toml [memory]` 中的 `search_*` 参数控制开关、文件/日志扫描量、结果数和长度。
+模型可调用 `search_memory(query, limit?, group_id?)`。小未和好友私聊先搜索各自的 `experiences.md`，没有相关命中再查各自的 `messages.jsonl`。群聊成员先查本群 `topics/*/<成员ID>.md`，再查 `overview.md` 和本群其他成员的经验文件；索引命中时会附带话题下的成员经验。仍未命中时，先查本人在本群的原始消息，再查本群全部原始消息。返回值是 JSON，包含命中层级、文件相对路径、内容、评分和可用的源消息 ID。好友私聊无法指定其他群；小未私聊只有明确指定已配置的群 ID 才能检索该群。当前检索为关键词匹配，不是向量语义搜索；中文用连续双字片段匹配。`context.toml [memory]` 中的 `search_*` 参数控制开关、文件/日志扫描量、结果数和长度。
 
 运行时按当前模型别名的 `context_window`、`max_output_tokens`（未填写时用 `app.toml [model] max_output_tokens`，与实际模型请求一致）、完整消息和工具定义估算 Token。每个模型都必须在 `models.toml` 中明确填写正整数 `context_window`；旧目录中未改名的内置模型会在初始化时补齐缺失窗口，用户已设置的值不会被覆盖；更换了 `remote_id` 的模型和新建模型需手动设置。达到触发比例或剩余预算阈值时，保留最近消息与完整工具调用轮次，将更早的消息交给当前模型总结为一条摘要；模型失败时使用有限长度的原文摘录。摘要请求也受同一模型窗口限制。摘要仅替换本次模型请求中的旧消息，不会修改 SQLite 历史或 `messages.jsonl`。压缩记录写入当前作用域的 `compactions.jsonl`，保存参与者、源片段起止消息 ID、完整原文、摘要、方法和压缩前后估算量。`[compaction]` 提供触发比例、剩余预算阈值、最近消息数量、压缩轮数和摘要长度等配置；剩余阈值最多取窗口的十分之一，避免小模型始终触发压缩。估算器按 UTF-8 字节数估算，实际平台 Token 计数可能不同；如果固定的系统提示词或最近消息本身超过模型窗口，会明确报错，需要扩大模型窗口或缩短输入。修改配置后重启服务生效。
 
@@ -616,4 +622,4 @@ python -m pytest -q
 
 **改了 TOML 却没有生效：** 当前配置在服务启动时读取；运行 `futurework doctor` 检查，再重启 `futurework serve`。用户目录现有文件不会因升级自动覆盖。
 
-**工具没有执行：** 检查 Agent TOML 的 `tools` 列表、模型的 `supports_tools` 和本地模型是否真的支持工具调用。`skill_load` 还要求对应 Skill 已在该 Agent 的 `[extensions]` 启用；`bash` 额外要求 `allow_shell = true`。旧用户目录若仍在 `app.toml` 里保存中文占位工具名，页面会自动过滤这些未实现的名称。
+**工具没有执行：** 检查 Agent TOML 的 `tools` 列表、模型的 `supports_tools` 和本地模型是否真的支持工具调用。`load_skill` 还要求对应 Skill 已在该 Agent 的 `[extensions]` 启用；`bash` 额外要求 `allow_shell = true`。旧用户目录若仍在 `app.toml` 里保存中文占位工具名，页面会自动过滤这些未实现的名称。

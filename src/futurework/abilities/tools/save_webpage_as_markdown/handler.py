@@ -1,7 +1,7 @@
 """Fetch a public page and save its readable text as workspace Markdown."""
 
 from futurework.abilities.tools.common import replace_file, within, workspace
-from futurework.abilities.tools.web_fetch.handler import fetch_public
+from futurework.abilities.tools.fetch_webpage.handler import fetch_public
 
 
 async def run(args: dict, config: dict) -> str:

@@ -16,12 +16,12 @@ from futurework.runtime.tool_approvals import ToolApprovalStore
 from futurework.runtime.tool_dispatch import ToolRegistry, ToolResult
 from futurework.runtime.tool_execution import ToolCall, ToolExecutionLayer
 from futurework.services.message_service import MessageService
-from futurework.abilities.tools.web_fetch import handler as web_fetch_handler
+from futurework.abilities.tools.fetch_webpage import handler as fetch_webpage_handler
 from futurework.integrations.model_gateway.types import ModelResult, ToolCall as ModelToolCall
 from uuid import uuid4
 
 
-def _layer(tmp_path, name="read", approval_store=None, require_approval=True):
+def _layer(tmp_path, name="read_file", approval_store=None, require_approval=True):
     home = sample_home(tmp_path / "home")
     config = load_config(home)
     config["tool_execution"]["base_backoff_seconds"] = 0.001
@@ -30,6 +30,20 @@ def _layer(tmp_path, name="read", approval_store=None, require_approval=True):
     store = MemoryStore(home, config["memory"])
     registry = ToolRegistry("research", [name], config, scope=scope, memory_store=store)
     return ToolExecutionLayer(registry, config, store, approval_store, require_approval), scope, home
+
+
+def test_manage_plan_validates_update_and_check_outputs(tmp_path):
+    layer, scope, _ = _layer(tmp_path, "manage_plan")
+    update = asyncio.run(layer.execute(ToolCall("plan-update", "research", scope, "manage_plan", {
+        "operation": "update", "reason": "开始", "steps": [
+            {"id": "first", "action": "整理需求", "acceptance": "列出验收项"}]})))
+    assert update.success and json.loads(update.content)["steps"][0]["id"] == "first"
+    check = asyncio.run(layer.execute(ToolCall("plan-check", "research", scope, "manage_plan", {
+        "operation": "check", "step_id": "first", "passed": True, "evidence": "已列出验收项"})))
+    assert check.success and json.loads(check.content)["status"] == "passed"
+    invalid = asyncio.run(layer.execute(ToolCall("plan-invalid", "research", scope, "manage_plan", {
+        "operation": "check", "step_id": "first", "passed": True, "evidence": "x", "reason": "多余"})))
+    assert not invalid.success
 
 
 def test_invalid_input_and_missing_grant_never_reach_handler(tmp_path, monkeypatch):
@@ -41,7 +55,7 @@ def test_invalid_input_and_missing_grant_never_reach_handler(tmp_path, monkeypat
         return ToolResult("should not run")
 
     monkeypatch.setattr(layer.registry, "execute", handler)
-    invalid = asyncio.run(layer.execute(ToolCall("a", "research", scope, "read", {"file_path": 42})))
+    invalid = asyncio.run(layer.execute(ToolCall("a", "research", scope, "read_file", {"file_path": 42})))
     denied = asyncio.run(layer.execute(ToolCall("b", "research", scope, "write", {"file_path": "x", "content": "y"})))
     assert not invalid.success and invalid.error_code == "invalid_input"
     assert not denied.success and denied.error_code == "denied"
@@ -64,7 +78,7 @@ def test_retry_only_safe_transient_reads(tmp_path, monkeypatch):
         return ToolResult("recovered")
 
     monkeypatch.setattr(layer.registry, "execute", transient)
-    result = asyncio.run(layer.execute(ToolCall("r", "research", scope, "read", {"file_path": "note.txt"})))
+    result = asyncio.run(layer.execute(ToolCall("r", "research", scope, "read_file", {"file_path": "note.txt"})))
     assert result.success and result.attempts == 2 and result.content == "recovered"
     assert len(calls) == 2
     audit = json.loads((layer.store.directory(scope) / "tool_calls.jsonl").read_text().splitlines()[-1])
@@ -97,16 +111,16 @@ def test_non_transient_http_and_invalid_output_do_not_retry(tmp_path, monkeypatc
         raise httpx.HTTPStatusError("unauthorized", request=request, response=httpx.Response(401, request=request))
 
     monkeypatch.setattr(layer.registry, "execute", unauthorized)
-    result = asyncio.run(layer.execute(ToolCall("r", "research", scope, "read", {"file_path": "x"})))
+    result = asyncio.run(layer.execute(ToolCall("r", "research", scope, "read_file", {"file_path": "x"})))
     assert result.attempts == 1 and not result.success and len(calls) == 1
 
-    memory_layer, scope, _ = _layer(tmp_path, "memory_search")
+    memory_layer, scope, _ = _layer(tmp_path, "search_memory")
 
     async def malformed(*args, **kwargs):
         return ToolResult("not JSON")
 
     monkeypatch.setattr(memory_layer.registry, "execute", malformed)
-    result = asyncio.run(memory_layer.execute(ToolCall("m", "research", scope, "memory_search", {"query": "历史"})))
+    result = asyncio.run(memory_layer.execute(ToolCall("m", "research", scope, "search_memory", {"query": "历史"})))
     assert not result.success and result.attempts == 1 and result.error_code == "invalid_output"
     audit = json.loads((memory_layer.store.directory(scope) / "tool_calls.jsonl").read_text().splitlines()[-1])
     assert audit["arguments"] == {"query": "历史"}
@@ -122,7 +136,7 @@ def test_raw_tool_output_survives_model_visible_truncation(tmp_path, monkeypatch
         return ToolResult(full_output)
 
     monkeypatch.setattr(layer.registry, "execute", oversized)
-    result = asyncio.run(layer.execute(ToolCall("long", "research", scope, "read", {"file_path": "x"})))
+    result = asyncio.run(layer.execute(ToolCall("long", "research", scope, "read_file", {"file_path": "x"})))
     assert len(result.content) <= layer.policy["max_output_chars"]
     audit = json.loads((layer.store.directory(scope) / "tool_calls.jsonl").read_text().splitlines()[-1])
     assert audit["raw_output"]["content"] == full_output
@@ -142,12 +156,12 @@ def test_http_rate_limit_retries_a_read_only_call(tmp_path, monkeypatch):
         return ToolResult("ready")
 
     monkeypatch.setattr(layer.registry, "execute", rate_limited)
-    result = asyncio.run(layer.execute(ToolCall("rate", "research", scope, "read", {"file_path": "x"})))
+    result = asyncio.run(layer.execute(ToolCall("rate", "research", scope, "read_file", {"file_path": "x"})))
     assert result.success and result.attempts == 2 and len(calls) == 2
 
 
 def test_real_web_handler_retries_429_then_returns_page(tmp_path, monkeypatch):
-    layer, scope, _ = _layer(tmp_path, "web_fetch")
+    layer, scope, _ = _layer(tmp_path, "fetch_webpage")
     seen = []
 
     async def public(url):
@@ -157,11 +171,11 @@ def test_real_web_handler_retries_429_then_returns_page(tmp_path, monkeypatch):
         seen.append(request)
         return httpx.Response(429 if len(seen) == 1 else 200, text="page ready")
 
-    monkeypatch.setattr(web_fetch_handler, "public_url", public)
+    monkeypatch.setattr(fetch_webpage_handler, "public_url", public)
     original = httpx.AsyncClient
-    monkeypatch.setattr(web_fetch_handler.httpx, "AsyncClient",
+    monkeypatch.setattr(fetch_webpage_handler.httpx, "AsyncClient",
                         lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs))
-    result = asyncio.run(layer.execute(ToolCall("web", "research", scope, "web_fetch",
+    result = asyncio.run(layer.execute(ToolCall("web", "research", scope, "fetch_webpage",
                                                 {"url": "https://example.org/page"})))
     assert result.success and result.content == "page ready" and result.attempts == 2
 
@@ -251,7 +265,7 @@ def test_config_cannot_make_write_automatically_replayable(tmp_path):
     home = sample_home(tmp_path / "home")
     path = home / "tools.toml"
     data = path.read_text(encoding="utf-8")
-    path.write_text(data.replace('retry_read_tools = ["read",', 'retry_read_tools = ["write", "read",'), encoding="utf-8")
+    path.write_text(data.replace('retry_read_tools = ["read_file",', 'retry_read_tools = ["write", "read_file",'), encoding="utf-8")
     with pytest.raises(ValueError, match="replay-safe"):
         load_config(home)
 
@@ -259,7 +273,7 @@ def test_config_cannot_make_write_automatically_replayable(tmp_path):
 def test_api_waits_for_exact_tool_approval_before_writing(tmp_path, monkeypatch):
     home = sample_home(tmp_path / "home")
     friend = home / "abilities" / "friends" / "research.toml"
-    friend.write_text(friend.read_text().replace('"skill_load"]', '"skill_load", "write"]'), encoding="utf-8")
+    friend.write_text(friend.read_text().replace('"load_skill"]', '"load_skill", "write"]'), encoding="utf-8")
 
     async def generate(self, request):
         if request.messages[-1]["role"] == "tool":

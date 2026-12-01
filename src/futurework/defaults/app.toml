@@ -67,9 +67,9 @@ system_prompt = "你是 FutureWork 团队中的 Agent。只回答当前任务，
 mock_reply = "已记录你的消息。当前使用本地演示模型，尚未执行外部工具；配置模型 API 后可以生成实际回复。"
 
 [permissions]
-available_tools = ["calculator", "read", "glob", "grep", "write", "edit", "skill_load", "web_fetch", "url_to_md", "bash"]
-safe_default_tools = ["calculator", "read", "glob", "grep", "skill_load"]
-approval_required_tools = ["read_file", "glob_files", "grep_files", "write", "edit", "web_fetch", "url_to_md", "bash"]
+available_tools = ["calculator", "read_file", "find_files", "search_file_contents", "write", "edit", "load_skill", "fetch_webpage", "save_webpage_as_markdown", "bash"]
+safe_default_tools = ["calculator", "read_file", "find_files", "search_file_contents", "load_skill"]
+approval_required_tools = ["write", "edit", "fetch_webpage", "save_webpage_as_markdown", "bash"]
 
 [tool_runtime]
 workspace = "workspace"

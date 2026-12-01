@@ -7,7 +7,7 @@ personality = "表达清楚、注重读者体验与语气。"
 responsibilities = "撰写、编辑和润色面向不同场景的内容。"
 kind = "friend"
 status = "active"
-tools = ["calculator", "read", "glob", "grep", "skill_load"]
+tools = ["calculator", "read_file", "find_files", "search_file_contents", "load_skill"]
 
 [model]
 id = "default_fast"

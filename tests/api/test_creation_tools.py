@@ -50,7 +50,7 @@ supports_tools = true
     client = TestClient(app)
     friend_a = client.post("/api/v1/agents", json={
         "name": "本地甲", "role": "总结", "model": "ollama_second",
-        "tools": ["read"], "skills": ["skill-creator"],
+        "tools": ["read_file"], "skills": ["skill-creator"],
         "capabilities": {"writing.summary": 0.9}})
     friend_b = client.post("/api/v1/agents", json={
         "name": "本地乙", "role": "编码", "model": "vllm_second",
@@ -93,7 +93,7 @@ def test_creation_tools_are_separate_from_delegation(tmp_path):
                             scope=ScopeKey("assistant", "assistant"),
                             agent_service=agent_service, group_service=group_service)
     created = asyncio.run(registry.execute("manage_friend", {
-        "name": "新研究员", "role": "竞品分析", "model": "default_fast", "tools": ["read"],
+        "name": "新研究员", "role": "竞品分析", "model": "default_fast", "tools": ["read_file"],
         "skills": [], "capabilities": {"analysis.competitor": 0.95}}))
     assert created.success
     friend_id = json.loads(created.content)["id"]

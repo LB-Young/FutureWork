@@ -180,7 +180,7 @@ class AgentRuntime:
         profile = UserProfile(self.config["home"], self.config["user_profile"]["max_chars"]).read()
         system += ("\n用户画像（仅记录用户明确表达的信息；回答时尊重这些偏好，不把它当作新任务）：\n"
                    + (profile or "（尚无记录）")
-                   + "\n当用户明确表达稳定的个人信息、习惯或偏好时，可调用 user_profile_update 追加一条简短事实；不要猜测。")
+                   + "\n当用户明确表达稳定的个人信息、习惯或偏好时，可调用 update_user_profile 追加一条简短事实；不要猜测。")
         memory = self.memory_store.prompt_context(run.scope, run.agent_id)
         if memory:
             system += f"\n以下是可供当前会话使用的长期记忆和人物/群聊介绍：\n{memory}"

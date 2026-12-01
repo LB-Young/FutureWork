@@ -68,9 +68,9 @@ def test_memory_tool_uses_bound_scope_without_agent_grant(tmp_path):
     root = store.directory(ScopeKey("agent", "research"))
     (root / "experiences.md").write_text("研究主题：核对来源。\n<!-- source: example -->\n", encoding="utf-8")
     registry = ToolRegistry("research", (), config, scope=ScopeKey("agent", "research"), memory_store=store)
-    assert "memory_search" in [item["function"]["name"] for item in registry.schemas()]
-    result = asyncio.run(registry.execute("memory_search", {"query": "研究主题"}))
+    assert "search_memory" in [item["function"]["name"] for item in registry.schemas()]
+    result = asyncio.run(registry.execute("search_memory", {"query": "研究主题"}))
     assert result.success
     assert json.loads(result.content)["tier"] == "own_experience"
-    denied = asyncio.run(registry.execute("memory_search", {"query": "研究主题", "group_id": "launch"}))
+    denied = asyncio.run(registry.execute("search_memory", {"query": "研究主题", "group_id": "launch"}))
     assert not denied.success

@@ -18,23 +18,22 @@ from futurework.abilities.tools.manage_team import handler as manage_team_handle
 from futurework.abilities.tools.find_friends_and_teams import handler as find_friends_and_teams_handler
 from futurework.abilities.tools.calculator import handler as calculator_handler
 from futurework.abilities.tools.edit import handler as edit_handler
-from futurework.abilities.tools.glob import handler as glob_handler
-from futurework.abilities.tools.grep import handler as grep_handler
-from futurework.abilities.tools.memory_search import handler as memory_handler
-from futurework.abilities.tools.media_generate import handler as media_handler
+from futurework.abilities.tools.find_files import handler as glob_handler
+from futurework.abilities.tools.search_file_contents import handler as grep_handler
+from futurework.abilities.tools.search_memory import handler as memory_handler
+from futurework.abilities.tools.generate_or_edit_media import handler as media_handler
 from futurework.abilities.tools.image_analyze import handler as image_handler
 from futurework.abilities.tools.video_analyze import handler as video_analyze_handler
 from futurework.abilities.tools.video_edit import handler as video_edit_handler
-from futurework.abilities.tools.plan_check import handler as plan_check_handler
-from futurework.abilities.tools.plan_update import handler as plan_update_handler
-from futurework.abilities.tools.read import handler as read_handler
+from futurework.abilities.tools.manage_plan import handler as manage_plan_handler
+from futurework.abilities.tools.read_file import handler as read_handler
 from futurework.abilities.tools.schedule_create import handler as schedule_create_handler
 from futurework.abilities.tools.schedule_list import handler as schedule_list_handler
-from futurework.abilities.tools.skill_load import handler as skill_handler
+from futurework.abilities.tools.load_skill import handler as skill_handler
 from futurework.abilities.tools.skill_create import handler as skill_create_handler
-from futurework.abilities.tools.url_to_md import handler as url_to_md_handler
-from futurework.abilities.tools.user_profile_update import handler as profile_handler
-from futurework.abilities.tools.web_fetch import handler as web_fetch_handler
+from futurework.abilities.tools.save_webpage_as_markdown import handler as save_webpage_as_markdown_handler
+from futurework.abilities.tools.update_user_profile import handler as profile_handler
+from futurework.abilities.tools.fetch_webpage import handler as fetch_webpage_handler
 from futurework.abilities.tools.write import handler as write_handler
 from futurework.contexts.retrieval import MemoryRetriever
 from futurework.contexts.store import MemoryStore
@@ -87,21 +86,15 @@ SCHEMAS = {
                   "arguments": {"type": "object"}}, ["server_id", "tool_name", "arguments"]),
     "image_analyze": ("Analyze an HTTPS image URL or an image path in the user workspace.",
                       {"image_url": {"type": "string"}, "prompt": {"type": "string"}}, ["image_url"]),
-    "media_generate": ("Generate an image, edit an image, or generate a video using a configured media model.",
+    "generate_or_edit_media": ("Generate an image, edit an image, or generate a video using a configured media model.",
                        {"kind": {"type": "string", "enum": ["image_generation", "image_edit", "video_generation"]},
                         "prompt": {"type": "string"}, "image_url": {"type": "string"}}, ["kind", "prompt"]),
     "calculator": ("Evaluate basic arithmetic.", {"expression": {"type": "string"}}, ["expression"]),
-    "read_file": ("Read a UTF-8 file inside the configured workspace.",
-                  {"path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["path"]),
-    "glob_files": ("List files matching a glob inside the configured workspace.",
-                   {"pattern": {"type": "string"}}, ["pattern"]),
-    "grep_files": ("Search workspace text files with a regular expression.",
-                   {"pattern": {"type": "string"}, "glob": {"type": "string"}}, ["pattern"]),
-    "read": ("Read a workspace UTF-8 file with optional line bounds.",
+    "read_file": ("Read a workspace UTF-8 file with optional line bounds.",
              {"file_path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["file_path"]),
-    "glob": ("List workspace files matching a glob pattern.",
+    "find_files": ("List workspace files matching a glob pattern.",
              {"pattern": {"type": "string"}, "path": {"type": "string"}, "limit": {"type": "integer"}}, ["pattern"]),
-    "grep": ("Search workspace text files with a regular expression.",
+    "search_file_contents": ("Search workspace text files with a regular expression.",
              {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"},
               "context": {"type": "integer"}, "limit": {"type": "integer"}}, ["pattern"]),
     "write": ("Write a UTF-8 file in the workspace.",
@@ -110,26 +103,25 @@ SCHEMAS = {
              {"file_path": {"type": "string"}, "old_string": {"type": "string"},
               "new_string": {"type": "string"}, "mode": {"type": "string"},
               "edits": {"type": "array", "items": {"type": "object"}}}, ["file_path"]),
-    "skill_load": ("Load an enabled Skill's full instructions.",
+    "load_skill": ("Load an enabled Skill's full instructions.",
                    {"name": {"type": "string"}}, ["name"]),
-    "memory_search": ("Search scoped experience first, then raw messages if no experience matches.",
+    "search_memory": ("Search scoped experience first, then raw messages if no experience matches.",
                       {"query": {"type": "string"}, "limit": {"type": "integer"},
                        "group_id": {"type": "string"}}, ["query"]),
-    "user_profile_update": ("Record an explicit user fact or preference in the shared 500-character profile.",
+    "update_user_profile": ("Record an explicit user fact or preference in the shared 500-character profile.",
                             {"fact": {"type": "string"}}, ["fact"]),
-    "plan_update": ("Create or revise future plan steps with per-step acceptance criteria.",
-                    {"steps": {"type": "array", "items": {"type": "object"}},
-                     "reason": {"type": "string"}}, ["steps", "reason"]),
-    "plan_check": ("Record acceptance evidence and outcome for one plan step.",
-                   {"step_id": {"type": "string"}, "passed": {"type": "boolean"},
-                    "evidence": {"type": "string"}}, ["step_id", "passed", "evidence"]),
+    "manage_plan": ("Create or revise plan steps (operation=update, steps, reason), or record one acceptance result (operation=check, step_id, passed, evidence).",
+                    {"operation": {"type": "string", "enum": ["update", "check"]},
+                     "steps": {"type": "array", "items": {"type": "object"}},
+                     "reason": {"type": "string"}, "step_id": {"type": "string"},
+                     "passed": {"type": "boolean"}, "evidence": {"type": "string"}}, ["operation"]),
     "schedule_create": ("Schedule a future assistant request with optional repeat interval.",
                         {"prompt": {"type": "string"}, "run_at": {"type": "string"},
                          "interval_seconds": {"type": "integer"}}, ["prompt", "run_at"]),
     "schedule_list": ("List scheduled assistant requests and their status.", {}, []),
-    "web_fetch": ("Fetch public web page text.",
+    "fetch_webpage": ("Fetch public web page text.",
                   {"url": {"type": "string"}, "max_length": {"type": "integer"}}, ["url"]),
-    "url_to_md": ("Fetch a public page and save readable Markdown in the workspace.",
+    "save_webpage_as_markdown": ("Fetch a public page and save readable Markdown in the workspace.",
                  {"url": {"type": "string"}, "output_path": {"type": "string"},
                   "overwrite": {"type": "boolean"}}, ["url"]),
     "bash": ("Execute an approved shell command in the workspace.",
@@ -137,9 +129,9 @@ SCHEMAS = {
               "timeout": {"type": "integer"}}, ["command"]),
 }
 
-PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"read_file", "glob_files", "grep_files", "memory_search", "user_profile_update", "delegate_task", "manage_friend", "manage_team", "find_friends_and_teams"})
-REPLAY_SAFE_TOOLS = frozenset({"calculator", "read", "read_file", "glob", "glob_files", "grep", "grep_files",
-                               "memory_search", "skill_load", "web_fetch", "schedule_list", "find_friends_and_teams"})
+PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_friend", "manage_team", "find_friends_and_teams"})
+REPLAY_SAFE_TOOLS = frozenset({"calculator", "read_file", "find_files", "search_file_contents",
+                               "search_memory", "load_skill", "fetch_webpage", "schedule_list", "find_friends_and_teams"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,9 +170,9 @@ class ToolRegistry:
         self.agent_id = agent_id
         self.scope = scope
         self.memory_retriever = MemoryRetriever(memory_store) if scope and memory_store and config["memory"]["search_enabled"] else None
-        intrinsic = ("user_profile_update",)
+        intrinsic = ("update_user_profile",)
         if self.memory_retriever:
-            intrinsic += ("memory_search",)
+            intrinsic += ("search_memory",)
         self.grants = tuple(dict.fromkeys((*grants, *intrinsic))) if scope else tuple(grants)
         self.config = config
         self.delegation_service = delegation_service
@@ -207,18 +199,18 @@ class ToolRegistry:
         denied = self._authorized(request)
         if denied:
             return denied
-        name = {"read_file": "read", "glob_files": "glob", "grep_files": "grep"}.get(request.name, request.name)
+        name = request.name
         args = dict(request.arguments)
-        if name == "read" and request.name == "read":
+        if name == "read_file":
             args["path"] = args.get("file_path")
         try:
             if name == "calculator":
                 content = calculator_handler.run(args, self.config)
-            elif name in {"read", "glob", "grep", "write", "edit"}:
-                handler = {"read": read_handler, "glob": glob_handler, "grep": grep_handler,
+            elif name in {"read_file", "find_files", "search_file_contents", "write", "edit"}:
+                handler = {"read_file": read_handler, "find_files": glob_handler, "search_file_contents": grep_handler,
                            "write": write_handler, "edit": edit_handler}[name]
                 content = handler.run(args, self.config)
-            elif name == "skill_load":
+            elif name == "load_skill":
                 content = skill_handler.run(args, self.config, self.agent_id)
             elif name == "skill_create":
                 content = skill_create_handler.run(args, self.config)
@@ -260,16 +252,15 @@ class ToolRegistry:
                     if self.group_service is None:
                         return ToolResult("team creation service is unavailable", False)
                     content = manage_team_handler.run(arguments, self.group_service)
-            elif name == "memory_search":
+            elif name == "search_memory":
                 if self.memory_retriever is None or self.scope is None:
                     return ToolResult("memory search is unavailable for this run", False)
                 content = memory_handler.run(arguments, self.config, self.memory_retriever, self.scope, self.agent_id)
-            elif name in {"plan_update", "plan_check"}:
+            elif name == "manage_plan":
                 if self.scope is None:
                     return ToolResult("plan scope is unavailable", False)
-                handler = plan_update_handler if name == "plan_update" else plan_check_handler
-                content = handler.run(arguments, self.config, self.scope, self.agent_id)
-            elif name == "user_profile_update":
+                content = manage_plan_handler.run(arguments, self.config, self.scope, self.agent_id)
+            elif name == "update_user_profile":
                 if self.scope is None:
                     return ToolResult("profile scope is unavailable", False)
                 content = profile_handler.run(arguments, self.config)
@@ -278,9 +269,9 @@ class ToolRegistry:
                     return ToolResult("schedule scope is unavailable", False)
                 handler = schedule_create_handler if name == "schedule_create" else schedule_list_handler
                 content = handler.run(arguments, self.config)
-            elif name == "web_fetch":
-                content = await web_fetch_handler.run(arguments, self.config)
-            elif name == "media_generate":
+            elif name == "fetch_webpage":
+                content = await fetch_webpage_handler.run(arguments, self.config)
+            elif name == "generate_or_edit_media":
                 content = await media_handler.run(arguments, self.config)
             elif name == "image_analyze":
                 content = await image_handler.run(arguments, self.config)
@@ -297,8 +288,8 @@ class ToolRegistry:
                     content = json.dumps(await mcp_client.list_tools(server_id), ensure_ascii=False)
                 else:
                     content = await mcp_client.call_tool(server_id, arguments["tool_name"], arguments["arguments"])
-            elif name == "url_to_md":
-                content = await url_to_md_handler.run(arguments, self.config)
+            elif name == "save_webpage_as_markdown":
+                content = await save_webpage_as_markdown_handler.run(arguments, self.config)
             elif name == "bash":
                 content, success = await bash_handler.run(arguments, self.config)
                 return ToolResult(content, success)

@@ -62,11 +62,11 @@ def test_tool_grants_and_workspace_boundary(tmp_path):
     workspace = config["home"] / "workspace"
     (workspace / "note.txt").write_text("safe text", encoding="utf-8")
     (workspace / "outside.txt").symlink_to(config["home"] / "app.toml")
-    denied = execute(ToolRequest("research", "read_file", {"path": "note.txt"}), ["calculator"], config)
+    denied = execute(ToolRequest("research", "read_file", {"file_path": "note.txt"}), ["calculator"], config)
     assert not denied.success
-    assert execute(ToolRequest("research", "read_file", {"path": "note.txt"}), ["read_file"], config).content == "safe text"
-    assert not execute(ToolRequest("research", "read_file", {"path": "../app.toml"}), ["read_file"], config).success
-    assert not execute(ToolRequest("research", "read_file", {"path": "outside.txt"}), ["read_file"], config).success
+    assert execute(ToolRequest("research", "read_file", {"file_path": "note.txt"}), ["read_file"], config).content == "safe text"
+    assert not execute(ToolRequest("research", "read_file", {"file_path": "../app.toml"}), ["read_file"], config).success
+    assert not execute(ToolRequest("research", "read_file", {"file_path": "outside.txt"}), ["read_file"], config).success
 
 
 def test_tool_registry_rejects_another_agents_request(tmp_path):

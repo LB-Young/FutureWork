@@ -7,7 +7,7 @@ personality = "有条理、稳健，善于识别依赖与风险。"
 responsibilities = "拆解任务、安排顺序、跟踪节点与进度。"
 kind = "friend"
 status = "active"
-tools = ["calculator", "read", "glob", "grep", "skill_load"]
+tools = ["calculator", "read_file", "find_files", "search_file_contents", "load_skill"]
 
 [model]
 id = "default_fast"

@@ -78,22 +78,45 @@ def test_existing_tool_names_migrate_without_duplicate_grants(tmp_path):
     assert '"team_create"' not in policy.read_text(encoding="utf-8")
 
 
+def test_merged_plan_and_file_tools_migrate_from_old_grants(tmp_path):
+    home = ensure_home(tmp_path / "merged-tools")
+    assistant = home / "agents" / "assistant.toml"
+    text = assistant.read_text(encoding="utf-8")
+    text = text.replace('"manage_plan"', '"plan_update", "plan_check"')
+    text = text.replace('"read_file", "find_files", "search_file_contents", "load_skill"',
+                        '"read", "read_file", "glob", "glob_files", "grep", "grep_files", "skill_load"')
+    assistant.write_text(text, encoding="utf-8")
+    policy = home / "tools.toml"
+    policy.write_text(policy.read_text(encoding="utf-8")
+                      .replace('"read_file", "find_files", "search_file_contents"',
+                               '"read", "read_file", "glob", "glob_files", "grep", "grep_files"'),
+                      encoding="utf-8")
+    ensure_home(home)
+    config = load_config(home)
+    grants = config["assistant"]["tools"]
+    assert {"manage_plan", "read_file", "find_files", "search_file_contents", "load_skill"}.issubset(grants)
+    assert len(grants) == len(set(grants))
+    assert len(config["tool_execution"]["retry_read_tools"]) == len(
+        set(config["tool_execution"]["retry_read_tools"]))
+    assert {"plan_update", "plan_check", "read", "glob", "grep", "skill_load"}.isdisjoint(grants)
+
+
 def test_user_profile_shared_and_bounded_and_plan_revisions(tmp_path):
     home = ensure_home(tmp_path / "home")
     config = load_config(home)
-    registry = ToolRegistry("research", ["plan_update", "plan_check"], config,
+    registry = ToolRegistry("research", ["manage_plan"], config,
                             scope=ScopeKey("agent", "research"))
     update = lambda name, args: asyncio.run(registry.execute(name, args))
-    assert update("user_profile_update", {"fact": "喜欢中文简洁回答"}).success
+    assert update("update_user_profile", {"fact": "喜欢中文简洁回答"}).success
     assert "喜欢中文简洁回答" in (home / "user.md").read_text()
-    assert not update("user_profile_update", {"fact": "x" * 501}).success
+    assert not update("update_user_profile", {"fact": "x" * 501}).success
     steps = [{"id": "first", "action": "整理需求", "acceptance": "列出三项需求"},
              {"id": "second", "action": "实现界面", "acceptance": "页面可加载"}]
-    assert update("plan_update", {"steps": steps, "reason": "开始"}).success
-    assert update("plan_check", {"step_id": "first", "passed": True, "evidence": "已列出三项需求"}).success
+    assert update("manage_plan", {"operation": "update", "steps": steps, "reason": "开始"}).success
+    assert update("manage_plan", {"operation": "check", "step_id": "first", "passed": True, "evidence": "已列出三项需求"}).success
     revision = [steps[0], {"id": "second", "action": "先做接口", "acceptance": "接口返回 200"}]
-    assert update("plan_update", {"steps": revision, "reason": "需要接口"}).success
-    assert not update("plan_update", {"steps": [revision[1]], "reason": "删除已完成"}).success
+    assert update("manage_plan", {"operation": "update", "steps": revision, "reason": "需要接口"}).success
+    assert not update("manage_plan", {"operation": "update", "steps": [revision[1]], "reason": "删除已完成"}).success
 
 
 def test_schedule_persists_and_dispatches_once(tmp_path):
@@ -157,7 +180,7 @@ def test_every_agent_sees_user_profile_and_assistant_gets_skill_creator(tmp_path
             if "小未" in request.messages[0]["content"]:
                 assert "创建 FutureWork Skill" in request.messages[0]["content"]
                 assert "当前团队 Agent 好友" not in request.messages[0]["content"]
-                assert "plan_update" in {item["function"]["name"] for item in request.tools}
+                assert "manage_plan" in {item["function"]["name"] for item in request.tools}
                 assert "skill_create" in {item["function"]["name"] for item in request.tools}
             return ModelResult(text="完成")
 
