@@ -1,0 +1,7 @@
+# 只读查询当前好友和群聊目录，运行权限由小未的 Agent TOML 控制。
+schema_version = 1
+id = "find_friends_and_teams"
+version = "0.0.1"
+kind = "tool"
+executor = "futurework.abilities.tools.find_friends_and_teams.handler:run"
+enabled = true

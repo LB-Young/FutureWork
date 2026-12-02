@@ -1,0 +1,222 @@
+# Model aliases and provider instances; keys are environment references only.
+# context_window is the effective input plus output limit of this deployment.
+schema_version = 1
+
+[providers.deepseek]
+adapter = "openai_chat"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+# Bamboo 凭据条目与实际请求模型均使用明确的模型名。
+bamboo_model = "deepseek-flash"
+
+[providers.openai]
+adapter = "openai_chat"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+bamboo_model = "gpt-default"
+
+[providers.aliyun]
+adapter = "openai_chat"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+api_key_env = "DASHSCOPE_API_KEY"
+bamboo_model = "aliyun-qwen-plus"
+
+[providers.kimi]
+adapter = "openai_chat"
+base_url = "https://api.moonshot.cn/v1"
+api_key_env = "MOONSHOT_API_KEY"
+bamboo_model = "kimi-k3"
+
+[providers.minimax]
+adapter = "openai_chat"
+base_url = "https://api.minimaxi.com/v1"
+api_key_env = "MINIMAX_API_KEY"
+bamboo_model = "minimax-m3"
+
+[providers.openrouter]
+adapter = "openai_chat"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+bamboo_model = "openrouter-gpt-5-image-mini"
+
+[providers.anthropic]
+adapter = "anthropic_messages"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+bamboo_model = "claude-default"
+api_version = "2023-06-01"
+
+[providers.mimo]
+adapter = "openai_chat"
+base_url = "https://api.xiaomimimo.com/v1"
+api_key_env = "MIMO_API_KEY"
+bamboo_model = "mimo-default"
+
+[providers.zhipu]
+adapter = "openai_chat"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+api_key_env = "ZHIPU_API_KEY"
+bamboo_model = "zhipu-glm"
+
+[providers.ollama]
+adapter = "openai_chat"
+base_url = "http://127.0.0.1:11434/v1"
+allow_no_key = true
+allow_insecure_http = false
+
+[providers.vllm]
+adapter = "openai_chat"
+base_url = "http://127.0.0.1:8001/v1"
+allow_no_key = true
+allow_insecure_http = false
+
+# Bamboo 风格的公司 HTTP 代理；变量仅在选用这个模型时解析。
+[providers.company_http]
+adapter = "http_provider"
+base_url = "${HTTP_PROVIDER_BASE_URL}"
+api_key_env = "HTTP_PROVIDER_API_KEY"
+bamboo_model = "http-provider-local-openai"
+allow_insecure_http = true
+
+[models.default_fast]
+context_window = 128000
+provider = "deepseek"
+remote_id = "deepseek-flash"
+supports_tools = true
+supports_streaming = true
+
+[models.deepseek_flash]
+context_window = 128000
+provider = "deepseek"
+remote_id = "deepseek-flash"
+supports_tools = true
+
+[models.kimi_k3]
+context_window = 1000000
+provider = "kimi"
+remote_id = "kimi-k3"
+supports_tools = true
+
+[models.minimax_m3]
+context_window = 1000000
+provider = "minimax"
+remote_id = "MiniMax-M3"
+supports_tools = true
+
+[models.mimo_default]
+context_window = 128000
+provider = "mimo"
+remote_id = "mimo-v2.5-pro"
+supports_tools = true
+
+[models.gpt_default]
+context_window = 1047576
+provider = "openai"
+remote_id = "gpt-4.1-mini"
+supports_tools = true
+
+[models.claude_default]
+context_window = 200000
+provider = "anthropic"
+remote_id = "claude-sonnet-4-5"
+supports_tools = true
+
+[models.aliyun_qwen_plus]
+context_window = 128000
+provider = "aliyun"
+remote_id = "qwen-plus"
+supports_tools = true
+
+[models.zhipu_glm]
+context_window = 128000
+provider = "zhipu"
+remote_id = "glm-5.3-flash"
+supports_tools = true
+
+[models.ollama_local]
+# Ollama often serves a smaller num_ctx than the model's advertised maximum.
+context_window = 4096
+provider = "ollama"
+remote_id = "qwen2.5:7b"
+supports_tools = false
+
+[models.vllm_local]
+context_window = 32768
+provider = "vllm"
+remote_id = "Qwen/Qwen2.5-7B-Instruct"
+supports_tools = false
+
+[models.openrouter_default]
+context_window = 1047576
+provider = "openrouter"
+remote_id = "openai/gpt-4.1-mini"
+supports_tools = true
+
+[models.company_http_local]
+context_window = 128000
+provider = "company_http"
+remote_id = "local_openai-gpt-5.2-chat"
+supports_tools = false
+temperature = 1.0
+max_output_tokens = 4096
+timeout_seconds = 60
+
+[models.company_http_local.extra_body]
+timeout = 30
+
+[models.aliyun_qwen_vl]
+context_window = 4096
+provider = "aliyun"
+remote_id = "qwen-vl-max"
+model_type = "vision"
+supports_tools = false
+
+[models.aliyun_wanx_t2i]
+context_window = 4096
+provider = "aliyun"
+remote_id = "wanx2.1-t2i-turbo"
+model_type = "image_generation"
+supports_tools = false
+base_url = "https://dashscope.aliyuncs.com/api/v1"
+[models.aliyun_wanx_t2i.extra_body]
+protocol = "dashscope_async"
+endpoint = "/services/aigc/text2image/image-synthesis"
+[models.aliyun_wanx_t2i.extra_body.parameters]
+size = "1024*1024"
+n = 1
+
+[models.aliyun_wanx_edit]
+context_window = 4096
+provider = "aliyun"
+remote_id = "wanx2.1-imageedit"
+model_type = "image_edit"
+supports_tools = false
+base_url = "https://dashscope.aliyuncs.com/api/v1"
+[models.aliyun_wanx_edit.extra_body]
+protocol = "dashscope_async"
+endpoint = "/services/aigc/image2image/image-synthesis"
+[models.aliyun_wanx_edit.extra_body.input_fields]
+image_url = "base_image_url"
+
+[models.aliyun_wanx_t2v]
+context_window = 4096
+provider = "aliyun"
+remote_id = "wan2.7-t2v-2026-06-12"
+model_type = "video_generation"
+supports_tools = false
+base_url = "https://dashscope.aliyuncs.com/api/v1"
+[models.aliyun_wanx_t2v.extra_body]
+protocol = "dashscope_async"
+endpoint = "/services/aigc/video-generation/video-synthesis"
+
+[models.openrouter_image]
+context_window = 4096
+provider = "openrouter"
+remote_id = "openai/gpt-5-image-mini"
+model_type = "image_generation"
+supports_tools = false
+[models.openrouter_image.extra_body]
+protocol = "openrouter_images"
+endpoint = "/images"
+[models.openrouter_image.extra_body.parameters]
+n = 1

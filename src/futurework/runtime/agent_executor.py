@@ -1,0 +1,310 @@
+"""Execute one Agent model and approved tool loop under fixed run inputs."""
+
+import asyncio
+import json
+from dataclasses import asdict, dataclass
+from uuid import uuid4
+
+from futurework.extension_system.skill_loader import load_skills
+from futurework.contexts.store import MemoryStore
+from futurework.contexts.compactor import ContextCompactor
+from futurework.contexts.types import ScopeKey
+from futurework.abilities.tools.management import UserProfile
+from futurework.integrations.model_gateway.gateway import ModelGateway
+from futurework.integrations.model_gateway.types import ModelRequest
+from futurework.runtime.run_spec import AgentRun
+from futurework.runtime.tool_dispatch import ToolRegistry
+from futurework.runtime.tool_execution import ToolCall, ToolExecutionLayer
+from futurework.runtime.errors import UncertainOutcomeError, retry_operation
+from futurework.kinds import ASSISTANT
+from futurework.kinds import FRIEND
+
+
+@dataclass(frozen=True)
+class AgentResponse:
+    """Return a final answer and any task that the Agent chose to delegate."""
+
+    text: str
+    task_id: str | None = None
+from futurework.integrations.agent_backends import AgentBackendRegistry
+from futurework.integrations.agent_backends.base import AgentRequest
+
+
+class AgentRuntime:
+    """Execute one AgentRun using owned model and tool dependencies."""
+
+    def __init__(self, config: dict, model_gateway: ModelGateway | None = None,
+                 memory_store: MemoryStore | None = None, approval_store=None) -> None:
+        self.config = config
+        self.model_gateway = model_gateway or ModelGateway(config)
+        self.memory_store = memory_store or MemoryStore(config["home"], config["memory"], config["ui"]["assistant_name"])
+        self.memory_store.ensure_profiles()
+        self.compactor = ContextCompactor(config, self.model_gateway, self.memory_store)
+        self.approval_store = approval_store
+        self.backends = AgentBackendRegistry(config)
+        self.delegation_service = None
+        self.agent_service = None
+        self.group_service = None
+
+    async def respond(self, agent: dict, history: list[dict], scope: ScopeKey | None = None) -> str:
+        """Convert persistence records into a scoped execution object."""
+        return (await self.respond_with_result(agent, history, scope)).text
+
+    async def handle_conversation(self, task, database, message_service) -> AgentResponse:
+        """Own the entire personal assistant or friend turn after task routing."""
+        if task.params.target.kind == ASSISTANT:
+            definition = self.config["assistant"]
+            agent = {"id": ASSISTANT, "name": definition["name"], "role": definition["role"],
+                     "model": definition["model"]["id"], "tools": definition.get("tools", []),
+                     "approval": definition.get("approval", True)}
+            scope = ScopeKey(ASSISTANT, ASSISTANT)
+        elif task.params.target.kind == FRIEND:
+            agent = task.params.target.record
+            scope = ScopeKey(FRIEND, agent["id"])
+        else:
+            raise ValueError("AgentRuntime requires an Agent conversation")
+        history = database.messages(task.params.conversation_id,
+                                    self.config["server"]["message_history_limit"])
+        response = await self.respond_with_result(agent, history, scope)
+        with database.transaction() as connection:
+            message_service.insert(connection, task.params.conversation_id, "agent",
+                                   agent["name"], response.text, task_id=response.task_id)
+        return response
+
+    async def respond_with_result(self, agent: dict, history: list[dict],
+                                  scope: ScopeKey | None = None) -> AgentResponse:
+        """Execute an Agent friend or XiaoWei with the identical loop."""
+        return await self.run_with_result(AgentRun.from_records(agent, history, self.config, scope))
+
+    async def run(self, run: AgentRun) -> str:
+        """Ask the configured provider using only this run's history and grants."""
+        return (await self.run_with_result(run)).text
+
+    async def run_with_result(self, run: AgentRun) -> AgentResponse:
+        """Run one Agent loop with bounded model recovery and tool feedback."""
+        run_id = str(uuid4())
+        trace = self.config["trace"]["enabled"]
+        task_id = next((item.get("task_id") for item in reversed(run.history)
+                        if item.get("task_id")), None)
+        backend = self.backends.for_agent(run.agent_id)
+        if backend is not None:
+            latest_user = next((item for item in reversed(run.history)
+                                if item.get("from") in {"me", "delegate"}), None)
+            external_request = AgentRequest(
+                agent_id=run.agent_id, name=run.name, role=run.role,
+                scope_type=run.scope.kind, scope_id=run.scope.id,
+                prompt=latest_user["text"] if latest_user else (run.history[-1]["text"] if run.history else ""),
+                history=run.history)
+            call_id = str(uuid4())
+            if trace:
+                self.memory_store.record(run.scope, "external_calls", {
+                    "type": "external_request", "run_id": run_id, "task_id": task_id,
+                    "call_id": call_id, "actor_id": run.agent_id,
+                    "backend_kind": self.config["agent_execution"].get(run.agent_id, {}).get("kind"),
+                    "request": asdict(external_request),
+                    "transport_input": backend.trace_input(external_request),
+                })
+            try:
+                if self.approval_store is not None and self.config["agent_execution"].get(run.agent_id, {}).get("kind") == "process":
+                    async def approve_external(event: dict) -> bool:
+                        approval_id = self.approval_store.request_external(run.agent_id, run.scope, event)
+                        if trace:
+                            self.memory_store.record(run.scope, "external_calls", {
+                                "type": "external_approval_request", "run_id": run_id,
+                                "task_id": task_id, "call_id": call_id, "approval_id": approval_id,
+                                "actor_id": run.agent_id, "event": event})
+                        permitted = await self.approval_store.wait(approval_id)
+                        if trace:
+                            self.memory_store.record(run.scope, "external_calls", {
+                                "type": "external_approval_decision", "run_id": run_id,
+                                "task_id": task_id, "call_id": call_id, "approval_id": approval_id,
+                                "actor_id": run.agent_id, "decision": "approve" if permitted else "reject"})
+                        return permitted
+                    external_result = await backend.run_detailed(external_request, approval=approve_external)
+                else:
+                    external_result = await backend.run_detailed(external_request)
+                answer = external_result.text
+            except asyncio.CancelledError:
+                if trace:
+                    self.memory_store.record(run.scope, "external_calls", {
+                        "type": "external_error", "run_id": run_id, "task_id": task_id,
+                        "call_id": call_id, "actor_id": run.agent_id,
+                        "error_type": "CancelledError", "error": "external call cancelled",
+                    })
+                raise
+            except Exception as error:
+                if trace:
+                    self.memory_store.record(run.scope, "external_calls", {
+                        "type": "external_error", "run_id": run_id, "task_id": task_id,
+                        "call_id": call_id, "actor_id": run.agent_id,
+                        "error_type": type(error).__name__, "error": str(error),
+                        "transport_output": getattr(error, "transport_output", None),
+                        "http_response": (getattr(error.response, "text", None)
+                                          if getattr(error, "response", None) is not None else None),
+                    })
+                raise UncertainOutcomeError(f"external Agent outcome is unknown: {type(error).__name__}") from error
+            if trace:
+                self.memory_store.record(run.scope, "external_calls", {
+                    "type": "external_response", "run_id": run_id, "task_id": task_id,
+                    "call_id": call_id, "actor_id": run.agent_id, "response": answer,
+                    "transport_output": external_result.transport_output,
+                })
+            return AgentResponse(answer)
+        settings = self.config["model"]
+        if settings["provider"] == "mock":
+            return AgentResponse(settings["mock_reply"])
+        system = f"{settings['system_prompt']} 你的名字是{run.name}，职责是{run.role}。"
+        if run.agent_id == ASSISTANT and run.scope.kind == ASSISTANT:
+            system += ("\n你和其他好友共用 Agent 执行循环。遇到需要专家或群协作的任务时自主调用 delegate_task。"
+                       "用户要求终止正在执行的任务时，先调用 manage_running_tasks 列出运行中的任务，按准确 ID 取消；取消后询问或执行用户的修复指令。"
+                       "用户要求修改好友的长期身份（如主要职责）时，先查询好友 ID，再调用 manage_friend 的 update 操作，"
+                       "传入 friend_id 和 identity（如 responsibilities）；工具成功后才确认已更新。"
+                       "缺少合适好友时，先用 manage_friend 的 create 操作明确设置"
+                       "名字、职责、模型、工具、Skill 和能力；需要新群聊时用 manage_team 的 create 操作指定成员和模式。"
+                       "用户要求修改已有群聊时，先查询群 ID，再用 manage_team 的 update 操作传入 team_id 和 changes，"
+                       "可调整名称、成员、模式、主要职责与协作约定；成功后再确认。"
+                       "随后再指派。创建配置必须经过审批。普通问题直接回答。"
+                       "只有工具实际返回结果后才能说任务已完成。")
+            if "find_friends_and_teams" in run.tools and self.agent_service is not None:
+                system += ("\n需要分派任务时，先调用 find_friends_and_teams，传入任务作为 query，默认 target_kind=all，"
+                           "同时比较相关好友和群聊的 Top K、能力及群成员；只有用户明确限定好友或群聊时才缩小检索类型。"
+                           "结合需求选定一个固定目标，再用 delegate_task 的 target_kind 与 target_id 指派。"
+                           "检索分数只用于候选排序，不能代替你判断目标是否真能执行。"
+                           "需要列出所有好友或群聊时，调用不带 query 的 find_friends_and_teams；不要根据旧记忆猜测名单。")
+            available_skills = sorted({*self.config["assistant"].get("extensions", {}).get("skills", []),
+                                       *(item.rsplit("/", 2)[-2] for item in
+                                         self.config.get("installed_extensions", {}).get("skills", []))})
+            system += ("\n可选模型别名：" + "、".join(self.config["model"]["available_models"])
+                       + "。可授予工具：" + "、".join(self.config["permissions"]["available_tools"])
+                       + "。已安装 Skill：" + ("、".join(available_skills) or "无")
+                       + "。创建好友时，仅使用这些已配置的别名和能力；不确定时使用空工具或空 Skill 列表。")
+        profile = UserProfile(self.config["home"], self.config["user_profile"]["max_chars"]).read()
+        system += ("\n用户画像（仅记录用户明确表达的信息；回答时尊重这些偏好，不把它当作新任务）：\n"
+                   + (profile or "（尚无记录）")
+                   + "\n当用户明确表达稳定的个人信息、习惯或偏好时，可调用 update_user_profile 追加一条简短事实；不要猜测。")
+        memory = self.memory_store.prompt_context(run.scope, run.agent_id)
+        if memory:
+            system += f"\n以下是可供当前会话使用的长期记忆和人物/群聊介绍：\n{memory}"
+        enabled = list(self.config["agent_extensions"].get(run.agent_id, {}).get("skills", []))
+        if enabled:
+            instructions = load_skills(self.config["home"], enabled, self.config["skill_policy"].get("max_skill_chars", 12000))
+            system += f"\n以下 Skill 只提供方法说明，不授予工具或数据权限：\n{instructions}"
+        mcp_servers = self.config["agent_extensions"].get(run.agent_id, {}).get("mcp", [])
+        if mcp_servers and "mcp_list" in run.tools:
+            system += "\n已授权的 MCP 服务 ID：" + "、".join(mcp_servers) + "。先用 mcp_list 查看工具说明，再调用 mcp_call。"
+        messages = [{"role": "system", "content": system, "message_id": str(uuid4())}]
+        messages.extend({"role": "user" if item["from"] in {"me", "delegate"} else "assistant",
+                         "source_id": str(item.get("id", "")), "message_id": str(item.get("id") or uuid4()),
+                         "content": f"{item.get('speaker', run.name)}：{item['text']}" if item["from"] != "me" else item["text"]}
+                        for item in run.history)
+        grants = run.tools
+        if run.agent_id == ASSISTANT and run.scope.kind == ASSISTANT:
+            if self.delegation_service is None:
+                grants = tuple(name for name in grants if name != "delegate_task")
+            if self.agent_service is None:
+                grants = tuple(name for name in grants if name != "manage_friend")
+            if self.group_service is None:
+                grants = tuple(name for name in grants if name != "manage_team")
+            if self.agent_service is None:
+                grants = tuple(name for name in grants if name != "find_friends_and_teams")
+        tools_for_run = ToolRegistry(run.agent_id, grants, self.config,
+                                     scope=run.scope, memory_store=self.memory_store,
+                                     delegation_service=self.delegation_service,
+                                     agent_service=self.agent_service, group_service=self.group_service)
+        tool_executor = ToolExecutionLayer(tools_for_run, self.config, self.memory_store,
+                                           approval_store=self.approval_store,
+                                           require_approval=run.require_tool_approval, run_id=run_id)
+        tools = tools_for_run.schemas() if self.model_gateway.supports_tools(run.model_alias) else []
+        delegated_task_id = None
+        tool_used = False
+        for _ in range(self.config["tool_runtime"]["max_rounds"] + 1):
+            try:
+                compacted = await self.compactor.compact(ModelRequest(run.model_alias, messages, tools),
+                                                         run.scope, run.agent_id, run_id)
+            except Exception as error:
+                if trace:
+                    self.memory_store.record(run.scope, "model_calls", {
+                        "type": "model_preparation_error", "run_id": run_id,
+                        "task_id": task_id, "actor_id": run.agent_id,
+                        "alias": run.model_alias, "request": {
+                            "messages": messages, "tools": tools},
+                        "error_type": type(error).__name__, "error": str(error),
+                    })
+                raise
+            messages = compacted.messages
+            provider_messages = [{key: value for key, value in item.items()
+                                  if key in {"role", "content", "tool_calls", "tool_call_id", "name"}}
+                                 for item in messages]
+            request = ModelRequest(alias=run.model_alias, messages=provider_messages, tools=tools)
+            async def generate_traced():
+                model_call_id = str(uuid4())
+                if trace:
+                    self.memory_store.record(run.scope, "model_calls", {
+                        "type": "model_request", "phase": "agent", "run_id": run_id,
+                        "task_id": task_id, "model_call_id": model_call_id,
+                        "actor_id": run.agent_id, "alias": run.model_alias,
+                        "message_ids": [item.get("message_id") for item in messages],
+                        "request": {"messages": request.messages, "tools": request.tools},
+                    })
+                try:
+                    result = await self.model_gateway.generate(request)
+                except asyncio.CancelledError:
+                    if trace:
+                        self.memory_store.record(run.scope, "model_calls", {
+                            "type": "model_error", "phase": "agent", "run_id": run_id,
+                            "task_id": task_id, "model_call_id": model_call_id,
+                            "actor_id": run.agent_id, "alias": run.model_alias,
+                            "error_type": "CancelledError", "error": "model call cancelled",
+                        })
+                    raise
+                except Exception as error:
+                    if trace:
+                        provider_response = getattr(error, "response", None)
+                        self.memory_store.record(run.scope, "model_calls", {
+                            "type": "model_error", "phase": "agent", "run_id": run_id,
+                            "task_id": task_id, "model_call_id": model_call_id,
+                            "actor_id": run.agent_id, "alias": run.model_alias,
+                            "error_type": type(error).__name__, "error": str(error),
+                            "provider_status": getattr(provider_response, "status_code", getattr(error, "status_code", None)),
+                            "provider_response": getattr(provider_response, "text", getattr(error, "response_text", None)),
+                        })
+                    raise
+                if trace:
+                    self.memory_store.record(run.scope, "model_calls", {
+                        "type": "model_response", "phase": "agent", "run_id": run_id,
+                        "task_id": task_id, "model_call_id": model_call_id,
+                        "actor_id": run.agent_id, "alias": run.model_alias,
+                        "response": asdict(result),
+                    })
+                return result
+            try:
+                result = await retry_operation(generate_traced, self.config["retry"]["agent_retry"])
+            except Exception as error:
+                if tool_used:
+                    raise UncertainOutcomeError("Agent failed after tool activity; automatic replay is unsafe") from error
+                raise
+            if not result.tool_calls:
+                return AgentResponse(result.text, delegated_task_id)
+            if not tools or len(result.tool_calls) > self.config["tool_runtime"]["max_calls_per_round"]:
+                raise RuntimeError("模型工具调用超出权限或限额")
+            messages.append({"role": "assistant", "content": result.text,
+                             "message_id": str(uuid4()),
+                             "tool_calls": [{"id": call.id, "type": "function", "function": {"name": call.name,
+                                             "arguments": json.dumps(call.arguments)}} for call in result.tool_calls]})
+            for call in result.tool_calls:
+                tool_used = True
+                output = await tool_executor.execute(ToolCall(call.id, run.agent_id, run.scope,
+                                                              call.name, call.arguments))
+                if call.name == "delegate_task" and output.success:
+                    try:
+                        delegated_task_id = json.loads(output.content).get("task_id")
+                        if delegated_task_id:
+                            task_id = delegated_task_id
+                    except (ValueError, TypeError):
+                        pass
+                content = output.content if output.success else (
+                    f"[tool-error code={output.error_code} attempts={output.attempts}] {output.content}. "
+                    "Choose another safe approach or explain the failure to the user.")
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": content,
+                                 "message_id": str(uuid4())})
+        raise RuntimeError("模型工具调用超过最大轮数")

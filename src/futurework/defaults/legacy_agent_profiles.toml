@@ -1,0 +1,23 @@
+# Exact profiles created by older releases; used only for one-time user TOML migration.
+[profiles.codex_local]
+executable = "codex"
+model = "gpt-6.2-sol"
+sandbox = "workspace-write"
+environment = ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]
+
+[profiles.claude_code_local]
+executable = "claude"
+permission_mode = "acceptEdits"
+environment = ["PATH", "HOME", "LANG", "TMPDIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]
+
+[argument_replacements]
+sandbox = "-s"
+permission_mode = "--permission-mode"
+
+[argument_insertions.model]
+flag = "-m"
+before = "{prompt}"
+
+[argument_insertions.openclaw_agent_id]
+flag = "--agent"
+before = "--message"

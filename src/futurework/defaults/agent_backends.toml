@@ -1,0 +1,38 @@
+# External Agent execution profiles. No external friend is registered by default.
+[defaults]
+timeout_seconds = 120
+health_timeout_seconds = 10
+history_messages = 20
+max_input_chars = 40000
+max_output_bytes = 1000000
+max_answer_chars = 50000
+environment = ["PATH", "HOME", "LANG", "TMPDIR"]
+
+[profiles.codex_local]
+executable = "codex"
+arguments = ["exec", "--skip-git-repo-check", "-s", "read-only", "-C", "{workdir}", "-o", "{output_file}", "{prompt}"]
+response_source = "file"
+response_format = "text"
+environment = ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]
+
+[profiles.openclaw_local]
+executable = "openclaw"
+arguments = ["agent", "--local", "--json", "--session-id", "{session_id}", "--timeout", "{timeout_seconds}", "--message", "{prompt}"]
+health_arguments = ["config", "validate"]
+executable_dir_in_path = true
+response_format = "json"
+response_path = "result.payloads"
+response_item_path = "text"
+response_fallback_path = "text"
+failure_path = "status"
+failure_values = ["error", "failed"]
+environment = ["PATH", "HOME", "LANG", "TMPDIR"]
+
+[profiles.claude_code_local]
+executable = "claude"
+arguments = ["-p", "--output-format", "json", "--permission-mode", "dontAsk", "--no-session-persistence", "{prompt}"]
+response_format = "json"
+response_path = "result"
+failure_path = "is_error"
+failure_values = [true]
+environment = ["PATH", "HOME", "LANG", "TMPDIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]
