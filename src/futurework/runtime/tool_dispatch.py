@@ -49,6 +49,9 @@ SCHEMAS = {
                       {"request": {"type": "string"},
                        "target_kind": {"type": "string", "enum": [DELEGATION_AUTO, FRIEND, TEAM]},
                        "target_id": {"type": "string"}}, ["request"]),
+    "manage_running_tasks": ("List running delegated tasks (operation=list), or stop one by exact task_id (operation=cancel). XiaoWei personal chat only. After cancellation ask the user for correction or process their new instructions as a fresh task.",
+                             {"operation": {"type": "string", "enum": ["list", "cancel"]},
+                              "task_id": {"type": "string"}}, ["operation"]),
     "manage_friend": ("Create a friend (operation=create, name, role, model, tools, skills) or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
                       {"operation": {"type": "string", "enum": ["create", "update"]},
                        "friend_id": {"type": "string"}, "identity": {"type": "object"},
@@ -128,7 +131,7 @@ SCHEMAS = {
               "timeout": {"type": "integer"}}, ["command"]),
 }
 
-PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_friend", "manage_team", "find_friends_and_teams"})
+PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"})
 REPLAY_SAFE_TOOLS = frozenset({"calculator", "read_file", "find_files", "search_file_contents",
                                "search_memory", "load_skill", "fetch_webpage", "manage_schedule", "find_friends_and_teams"})
 
@@ -236,6 +239,15 @@ class ToolRegistry:
                 if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.delegation_service is None:
                     return ToolResult("delegation is available only to XiaoWei's personal conversation", False)
                 content = await delegate_handler.run(arguments, self.delegation_service)
+            elif name == "manage_running_tasks":
+                if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.delegation_service is None:
+                    return ToolResult("task control is available only to XiaoWei's personal conversation", False)
+                if arguments["operation"] == "list":
+                    content = json.dumps({"tasks": self.delegation_service.list_running()}, ensure_ascii=False)
+                else:
+                    if not arguments.get("task_id"):
+                        raise ValueError("task_id is required for cancel")
+                    content = json.dumps(self.delegation_service.cancel(arguments["task_id"]), ensure_ascii=False)
             elif name == "find_friends_and_teams":
                 if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.agent_service is None:
                     return ToolResult("team directory is available only to XiaoWei's personal conversation", False)

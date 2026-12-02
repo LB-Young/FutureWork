@@ -102,6 +102,11 @@ class SubprocessBackend:
                     "stdout": partial_stdout.decode(errors="replace"),
                     "stderr": partial_stderr.decode(errors="replace"),
                     "exit_code": process.returncode}) from error
+            except asyncio.CancelledError:
+                if process.returncode is None:
+                    process.kill()
+                    await process.communicate()
+                raise
             transport_output = {"stdout": stdout.decode(errors="replace"),
                                 "stderr": stderr.decode(errors="replace"),
                                 "exit_code": process.returncode}

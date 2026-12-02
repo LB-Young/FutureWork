@@ -23,6 +23,35 @@ class DelegationService:
         self.agent_runtime = agent_runtime
         self.team_runtime = team_runtime
         self.planner = TaskPlanner(config)
+        self.running: dict[str, asyncio.Task] = {}
+
+    def list_running(self) -> list[dict]:
+        """Show exact IDs and requests so XiaoWei can select the right task."""
+        with self.database.transaction() as connection:
+            return [dict(row) for row in connection.execute(
+                "SELECT id, conversation_id, request, status, created_at FROM tasks WHERE status='running' ORDER BY created_at DESC")]
+
+    def cancel(self, task_id: str) -> dict:
+        """Atomically mark an active task cancelled and interrupt its running coroutine."""
+        with self.database.transaction() as connection:
+            row = connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None:
+                raise ValueError("task not found")
+            if row["status"] != "running":
+                raise ValueError(f"task is already {row['status']}")
+            runner = self.running.get(task_id)
+            if runner is None or runner.done():
+                raise ValueError("task is not running in this server process")
+            connection.execute("UPDATE tasks SET status='cancelled' WHERE id=? AND status='running'", (task_id,))
+            connection.execute("UPDATE task_steps SET status='cancelled' WHERE task_id=? AND status IN ('assigned', 'running')", (task_id,))
+            self.message_service.insert(connection, ASSISTANT, "system", "系统",
+                                        f"任务 {task_id} 已终止。请发送修复指令，说明需要调整的地方。", task_id=task_id)
+            if row["conversation_id"] != ASSISTANT:
+                self.message_service.insert(connection, row["conversation_id"], "system", "系统",
+                                            "小未已终止此任务。", task_id=task_id)
+            self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "cancelled"})
+        runner.cancel()
+        return {"task_id": task_id, "status": "cancelled"}
 
     async def execute(self, request: str, target_kind: str = DELEGATION_AUTO, target_id: str = "") -> str:
         """Plan and run one requested task, reporting persisted step results."""
@@ -73,6 +102,13 @@ class DelegationService:
                 f"已将任务交给{names}，正在后台执行。完成后我会在这里汇报结果。",
                 task_id=task_id)
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "running"})
+        self.running[task_id] = asyncio.current_task()
+        try:
+            return await self._run_steps(task_id, request, steps)
+        finally:
+            self.running.pop(task_id, None)
+
+    async def _run_steps(self, task_id: str, request: str, steps: list) -> str:
         outputs = []
         for step_id, agent, title in steps:
             prompt = f"{self.config['execution']['step_instruction']}\n总任务：{request}\n子任务：{title}"
@@ -86,9 +122,9 @@ class DelegationService:
                     agent, [{**assignment, "from": "delegate"}], ScopeKey(FRIEND, agent["id"]))
             except asyncio.CancelledError:
                 with self.database.transaction() as connection:
-                    connection.execute("UPDATE task_steps SET status='failed' WHERE id=?", (step_id,))
-                    connection.execute("UPDATE tasks SET status='failed' WHERE id=?", (task_id,))
-                    self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "failed"})
+                    connection.execute("UPDATE task_steps SET status='cancelled' WHERE id=? AND status='running'", (step_id,))
+                    connection.execute("UPDATE tasks SET status='cancelled' WHERE id=? AND status='running'", (task_id,))
+                    self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "cancelled"})
                 raise
             except Exception as error:
                 with self.database.transaction() as connection:
@@ -99,12 +135,12 @@ class DelegationService:
                                    "error": f"{type(error).__name__}: {error}"}, ensure_ascii=False)
             outputs.append({"agent_id": agent["id"], "name": agent["name"], "title": title, "answer": answer})
             with self.database.transaction() as connection:
-                connection.execute("UPDATE task_steps SET status='completed' WHERE id=?", (step_id,))
+                connection.execute("UPDATE task_steps SET status='completed' WHERE id=? AND status='running'", (step_id,))
                 self.message_service.insert(connection, agent["id"], "agent", agent["name"], answer, task_id=task_id)
                 self.database.emit(connection, "task_step.updated",
                                    {"task_id": task_id, "step_id": step_id, "status": "completed"})
         with self.database.transaction() as connection:
-            connection.execute("UPDATE tasks SET status='completed' WHERE id=?", (task_id,))
+            connection.execute("UPDATE tasks SET status='completed' WHERE id=? AND status='running'", (task_id,))
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "completed"})
         return json.dumps({"task_id": task_id, "status": "completed", "outputs": outputs}, ensure_ascii=False)
 
@@ -127,14 +163,15 @@ class DelegationService:
         params = RunParams.from_platform("schedule", {**group, "kind": TEAM},
                                          request, f"delegate:{task_id}")
         task = TaskFactory().create(params)
+        self.running[task_id] = asyncio.current_task()
         try:
             completed = await self.team_runtime.run(task)
             if not completed:
                 raise RuntimeError("team produced no completed replies")
         except asyncio.CancelledError:
             with self.database.transaction() as connection:
-                connection.execute("UPDATE tasks SET status='failed' WHERE id=?", (task_id,))
-                self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "failed"})
+                connection.execute("UPDATE tasks SET status='cancelled' WHERE id=? AND status='running'", (task_id,))
+                self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "cancelled"})
             raise
         except Exception as error:
             with self.database.transaction() as connection:
@@ -142,8 +179,10 @@ class DelegationService:
                 self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "failed"})
             return json.dumps({"task_id": task_id, "status": "failed",
                                "error": f"{type(error).__name__}: {error}"}, ensure_ascii=False)
+        finally:
+            self.running.pop(task_id, None)
         with self.database.transaction() as connection:
-            connection.execute("UPDATE tasks SET status='completed' WHERE id=?", (task_id,))
+            connection.execute("UPDATE tasks SET status='completed' WHERE id=? AND status='running'", (task_id,))
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "completed"})
         return json.dumps({"task_id": task_id, "status": "completed", "group_id": group_id,
                            "recent_messages": self.database.messages(group_id, 5)}, ensure_ascii=False)

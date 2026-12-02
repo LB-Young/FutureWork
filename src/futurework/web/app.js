@@ -6,6 +6,7 @@ let groups = [];
 let activity = [];
 let messages = [];
 const pendingMessages = new Map();
+const drafts = new Map();
 let selected = 'assistant';
 let expanded = false;
 let approvalOnly = false;
@@ -118,12 +119,13 @@ function renderChat() {
     const face = assistant || message.speaker === bootstrap.ui.assistant_name
       ? '<div class="avatar assistant-avatar">✦</div>' : avatar(speakerAgent || item);
     const approvalCard = message.approval ? `<div class="task-card"><span class="task-card-label">待我审批</span><h4>${escapeHtml(message.approval_description)}</h4><button class="approve-action" data-approval="${message.approval_id}" data-decision="approve">批准</button><button class="approve-action" data-approval="${message.approval_id}" data-decision="reject" style="margin-left:15px;color:#a08373">拒绝</button></div>` : '';
-    const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${message.task_id}">查看任务分派</button></div>` : '';
+    const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${escapeHtml(message.task_id)}">查看任务分派</button><button class="task-cancel" data-task="${escapeHtml(message.task_id)}">终止任务</button></div>` : '';
     const deliveryCard = message.deliveryError ? `<div class="delivery-error">发送状态尚未确认 <button class="retry-message" data-message="${escapeHtml(message.client_message_id)}">用同一消息 ID 重试</button></div>` : '';
     return `<div class="message-row ${own ? 'mine' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble">${renderMessageText(message.text)}${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
   }).join('');
   document.querySelectorAll('.approve-action').forEach((button) => button.addEventListener('click', () => decideApproval(button.dataset.approval, button.dataset.decision)));
   document.querySelectorAll('.task-action').forEach((button) => button.addEventListener('click', () => viewTask(button.dataset.task)));
+  document.querySelectorAll('.task-cancel').forEach((button) => button.addEventListener('click', () => cancelTask(button.dataset.task)));
   document.querySelectorAll('.retry-message').forEach((button) => button.addEventListener('click', () => {
     const message = pendingMessages.get(button.dataset.message);
     if (message) void deliverMessage(message);
@@ -147,7 +149,10 @@ function renderActivity() {
 }
 
 async function selectConversation(id) {
+  if (id === selected) return;
+  drafts.set(selected, $('#messageInput').value);
   selected = id;
+  $('#messageInput').value = drafts.get(id) || '';
   $('#sidebar').classList.remove('mobile-open');
   try {
     await refresh();
@@ -194,6 +199,7 @@ function sendMessage(event) {
   const optimistic = { id: clientMessageId, client_message_id: clientMessageId,
     conversation_id: selected, from: 'me', speaker: '你', text, created_at: new Date().toISOString() };
   field.value = '';
+  drafts.delete(selected);
   pendingMessages.set(clientMessageId, optimistic);
   messages.push(optimistic);
   renderChat();
@@ -297,6 +303,22 @@ async function viewTask(taskId) {
     const task = await api(`/tasks/${taskId}`);
     const names = task.steps.map((step) => `${step.title}：${itemById(step.agent_id)?.name || '未知 Agent'}`).join('；');
     showToast(`任务状态：${task.status}。${names}`);
+  } catch (error) { showToast(error.message); }
+}
+
+async function cancelTask(taskId) {
+  try {
+    const task = await api(`/tasks/${encodeURIComponent(taskId)}`);
+    if (task.status !== 'running') return showToast(`任务当前状态：${task.status}`);
+    if (!window.confirm('确定终止这个正在执行的任务吗？')) return;
+    await api(`/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' });
+    await selectConversation('assistant');
+    const field = $('#messageInput');
+    const prefix = `关于已终止的任务 ${taskId}，请按以下修复指令重新处理：`;
+    field.value = `${field.value ? `${field.value}\n` : ''}${prefix}`;
+    drafts.set('assistant', field.value);
+    field.focus();
+    showToast('任务已终止。请补充修复指令后发送。');
   } catch (error) { showToast(error.message); }
 }
 

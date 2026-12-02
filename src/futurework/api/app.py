@@ -125,6 +125,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     task_runtime = TaskRuntime(database=database, config=config,
                                message_service=message_service, agent_service=agent_service,
                                group_service=group_service, memory_store=memory_store)
+    app.state.task_runtime = task_runtime
     agent_runtime = task_runtime.agent
     recovery_worker = TaskRecoveryWorker(database, config, message_service, task_runtime)
     workflow_runner = WorkflowRunner(user_home, config["workflow"])
@@ -169,7 +170,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             "ui": config["ui"], "models": config["model"]["available_models"],
             "tools": config["permissions"]["available_tools"],
             "assistant_tools": list(dict.fromkeys([*config["permissions"]["available_tools"],
-                                                     "delegate_task", "manage_friend", "manage_team", "find_friends_and_teams"])),
+                                                     "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"])),
             "model_provider": config["model"]["provider"],
             "pending_approval_count": pending_approval_count,
             "extensions": config["installed_extensions"],
@@ -350,6 +351,13 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
                 raise HTTPException(404, "task not found")
             steps = [dict(item) for item in connection.execute("SELECT * FROM task_steps WHERE task_id=?", (task_id,))]
             return {**dict(row), "steps": steps}
+
+    @app.post("/api/v1/tasks/{task_id}/cancel")
+    async def cancel_task(task_id: str):
+        try:
+            return task_runtime.agent.delegation_service.cancel(task_id)
+        except ValueError as error:
+            raise HTTPException(404 if str(error) == "task not found" else 409, str(error)) from error
 
     @app.get("/api/v1/events")
     async def events(request: Request, after: int = 0):

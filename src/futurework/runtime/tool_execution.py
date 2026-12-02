@@ -17,7 +17,7 @@ from futurework.contexts.types import ScopeKey
 from futurework.runtime.tool_dispatch import REPLAY_SAFE_TOOLS, SCHEMAS, ToolRegistry, ToolResult
 
 
-JSON_OUTPUTS = {"delegate_task": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
+JSON_OUTPUTS = {"delegate_task": dict, "manage_running_tasks": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
                 "search_memory": dict, "manage_plan": dict,
                 "manage_schedule": (dict, list), "update_user_profile": str}
 JSON_REQUIRED = {"delegate_task": {"task_id", "status"},

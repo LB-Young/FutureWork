@@ -230,8 +230,8 @@ def ensure_home(override: str | Path | None = None) -> Path:
     if assistant_file.is_file():
         assistant_doc = tomlkit.parse(assistant_file.read_text(encoding="utf-8"))
         tools = list(assistant_doc.get("tools", []))
-        if any(name not in tools for name in ("delegate_task", "manage_friend", "manage_team", "find_friends_and_teams")):
-            tools.extend(name for name in ("delegate_task", "manage_friend", "manage_team", "find_friends_and_teams") if name not in tools)
+        if any(name not in tools for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams")):
+            tools.extend(name for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams") if name not in tools)
             assistant_doc["tools"] = tools
             from futurework.abilities.tools.management import atomic_text
             atomic_text(assistant_file, tomlkit.dumps(assistant_doc))

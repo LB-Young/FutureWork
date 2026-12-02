@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from futurework.runtime.team_runtime import TeamRuntime
 from futurework.runtime.agent_executor import AgentRuntime
 from futurework.runtime.tool_approvals import ToolApprovalStore
@@ -78,6 +80,9 @@ class TaskRuntime:
                 task_id = None
             else:
                 raise ValueError(f"unsupported task kind: {task.kind}")
+        except asyncio.CancelledError:
+            task.status = "cancelled"
+            return TaskResult(message_id=user_message["id"], status="cancelled")
         except Exception as error:
             task.status = "failed"
             with self.database.transaction() as connection:
