@@ -71,7 +71,7 @@ class MCPClient:
                 return data.get("result", {})
         try:
             await request(1, "initialize", {"protocolVersion": self.settings["protocol_version"],
-                                            "capabilities": {}, "clientInfo": {"name": "FutureWork", "version": "0.1.0"}})
+                                            "capabilities": {}, "clientInfo": {"name": "FutureWork", "version": "0.0.1"}})
             process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
             await process.stdin.drain()
             listing = await request(2, "tools/list", {})

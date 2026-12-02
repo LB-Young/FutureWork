@@ -2,6 +2,8 @@
 
 FutureWork 是一个可以在本机安装和运行的 Agent 团队应用。界面采用好友、群聊和消息收件箱的组织方式：你与个人助理「小未」交谈，小未把任务分给擅长对应能力的 Agent 好友；好友之间也可以组成群聊。除了你，好友和群成员都是 Agent。
 
+当前发布版本：`0.0.1`。对应 Git 标签为 `v0.0.1`；通过 `pip install -e .` 安装后可用 `python -c "import futurework; print(futurework.__version__)"` 核对版本。
+
 当前版本提供网页、桌面 App 入口、终端聊天入口、带密钥的无页面 API、SQLite 持久化、多平台模型调用、通用工具和两种群聊模式。小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群随首次初始化安装；其他 Agent 可通过本机 CLI、JSONL 进程协议或 HTTP 协议接入。文档中的“目标架构”仍包含后续能力；使用前请先阅读下文的[当前能力与边界](#当前能力与边界)。
 
 ## 目录导航

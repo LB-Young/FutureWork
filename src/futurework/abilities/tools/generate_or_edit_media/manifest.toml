@@ -1,7 +1,7 @@
 # 图片生成、图片编辑和视频生成共用配置驱动的媒体工具。
 schema_version = 1
 id = "generate_or_edit_media"
-version = "0.1.0"
+version = "0.0.1"
 kind = "tool"
 executor = "futurework.abilities.tools.generate_or_edit_media.handler:run"
 enabled = true

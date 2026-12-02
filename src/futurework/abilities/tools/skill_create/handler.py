@@ -35,7 +35,7 @@ def run(args: dict, config: dict) -> str:
                        + "\nuser-invocable: true\n---\n\n")
         (path / "SKILL.md").write_text(frontmatter + instructions + "\n", encoding="utf-8")
         manifest = ("# 用户创建的 Skill；安装不会自动为任何 Agent 启用。\n"
-                    "schema_version = 1\nid = " + json.dumps(name) + "\nversion = \"0.1.0\"\nkind = \"skill\"\nenabled = true\n")
+                    "schema_version = 1\nid = " + json.dumps(name) + "\nversion = \"0.0.1\"\nkind = \"skill\"\nenabled = true\n")
         (path / "manifest.toml").write_text(manifest, encoding="utf-8")
     except Exception:
         shutil.rmtree(path)

@@ -96,7 +96,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     with database.transaction() as connection:
         memory_store.sync(connection)
     database.journal = memory_store
-    app = FastAPI(title="FutureWork API", version="0.1.0")
+    app = FastAPI(title="FutureWork API", version="0.0.1")
     app.state.config = config
     app.state.database = database
     app.state.memory_store = memory_store
