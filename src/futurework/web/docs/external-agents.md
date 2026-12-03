@@ -1,0 +1,42 @@
+# 外部 Agent 好友
+
+FutureWork 可以把已经独立运行的 Agent 程序接为好友。外接 Agent 自己管理模型、工具和 Skill；FutureWork 负责给它发送当前会话的任务与有限历史，展示结果，并在支持的协议下转发审批。Codex、OpenClaw 和 Claude Code 随初始化安装为配置示例，但实际可用性取决于本机程序和账户。
+
+## 选择接入方式
+
+| 执行器 | 适用程序 | 审批能力 |
+| --- | --- | --- |
+| `cli` | 支持一次性无交互命令的完整 Agent | 内部审批由该程序处理，FutureWork 无法逐项转发 |
+| `process` | 可读写 FutureWork JSONL 协议的本机进程 | 开启 `approval_protocol = "jsonl-v1"` 后可转发审批 |
+| `http` | 接受 FutureWork Agent v1 JSON 的服务 | 当前无执行中审批回传 |
+
+## 配置位置
+
+好友的显示名、职责和执行类型写在 `~/.FutureWork/abilities/friends/<id>.toml`；实际命令、参数、工作目录、响应解析和环境变量白名单写在 `~/.FutureWork/agent_backends.toml` 的 profile 中。好友 TOML 的 `[execution]` 引用该 profile。用户只需配置文件即可新增兼容协议的 Agent，FutureWork Python 代码无需按产品名称分支。
+
+例如一个 CLI 好友的身份配置如下；执行器 profile 还需单独定义：
+
+```toml
+schema_version = 1
+id = "my_agent"
+name = "专业助手"
+role = "按其自身配置执行任务"
+kind = "friend"
+status = "active"
+tools = []
+
+[execution]
+kind = "cli"
+profile = "my_agent"
+```
+
+外接好友的 `tools = []` 不限制目标程序的内部工具。CLI 子进程以当前操作系统用户身份运行，`workdir` 和环境变量白名单也不是操作系统级沙箱。涉及本机写入时，应在目标 Agent 自身配置权限；若希望 FutureWork 展示逐项审批，使用支持审批回传的 JSONL 进程协议。
+
+## 接入步骤
+
+1. 在启动 FutureWork 的同一用户环境中确认目标程序可执行、可无交互接收任务。
+2. 选择 `cli`、`process` 或 `http` 协议，写好友 TOML 和执行器 profile。
+3. 重启服务，运行 `futurework doctor` 或调用好友的 `/health` 接口。
+4. 在该好友私聊发送一个无副作用的测试任务，再让小未把明确任务分派给它。
+
+字段、协议消息、审批示例与排错步骤见[外部 Agent 接入 Cookbook](/docs/guide/external-agent-cookbook)。

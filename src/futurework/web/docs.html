@@ -5,52 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{DOC_TITLE}} · FutureWork 文档</title>
   <style>
-    :root{font-family:system-ui,-apple-system,"Noto Sans SC",sans-serif;color:#243733;background:#f7faf8}
-    *{box-sizing:border-box}body{margin:0}a{color:#167960;text-decoration:none}a:hover{text-decoration:underline}
-    .topbar{height:64px;background:#fff;border-bottom:1px solid #dce8df;display:flex;align-items:center;gap:28px;padding:0 max(24px,calc((100vw - 1500px)/2));position:sticky;top:0;z-index:2}
-    .brand{font-weight:800;font-size:20px;color:#1a5144;white-space:nowrap}.topbar nav{display:flex;align-items:center;gap:8px;overflow:auto;white-space:nowrap}
-    .tab{display:inline-block;padding:10px 14px;border-radius:9px;color:#526b61;font-size:14px}.tab.active,.tab:hover{background:#e6f4ec;color:#126a51;text-decoration:none}
-    .app-link{margin-left:auto;white-space:nowrap;font-size:13px}.layout{display:grid;grid-template-columns:270px minmax(0,1fr);max-width:1500px;margin:0 auto;min-height:calc(100vh - 64px)}
-    .sidebar{padding:28px 22px 50px;border-right:1px solid #e3ebe5;position:sticky;top:64px;height:calc(100vh - 64px);overflow:auto}
-    .sidebar strong{display:block;font-size:12px;letter-spacing:.08em;color:#779389;margin-bottom:16px}.toc ul{list-style:none;padding-left:14px;margin:0}.toc>ul{padding:0}
-    .toc li{margin:8px 0;line-height:1.4}.toc a{color:#4b655a;font-size:13px}.toc li li a{font-size:12px;color:#778d82}
-    .content{min-width:0;padding:38px min(5vw,72px) 100px;background:#fff}.article{max-width:930px;margin:0 auto;line-height:1.8;font-size:15px}
-    .article h1,.article h2,.article h3{line-height:1.35;scroll-margin-top:88px;color:#203a32}.article h1{font-size:31px;margin:0 0 26px}.article h2{font-size:24px;border-top:1px solid #e6eee8;padding-top:32px;margin-top:48px}.article h3{font-size:19px;margin-top:30px}
-    .article p,.article li{overflow-wrap:anywhere}.article pre{background:#172a29;color:#e3f3e8;border-radius:12px;padding:17px 20px;overflow:auto;line-height:1.6;font-size:13px}.article code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em}.article :not(pre)>code{background:#edf4ef;padding:2px 5px;border-radius:4px}
-    .article table{border-collapse:collapse;display:block;overflow:auto;width:100%;font-size:13px}.article th,.article td{border:1px solid #dce6df;padding:9px 12px;text-align:left;vertical-align:top}.article th{background:#f1f7f2}.article blockquote{border-left:4px solid #75b99d;margin:20px 0;padding:2px 20px;background:#f4faf5}.article hr{border:0;border-top:1px solid #e1ebe3}
-    .api-panel{display:none;height:calc(100vh - 145px);min-height:650px}.api-panel iframe{border:0;width:100%;height:100%;background:#fff}.api-note{font-size:13px;color:#698074;margin-bottom:10px}
-    body.api-mode .sidebar,body.api-mode .article{display:none}body.api-mode .layout{display:block;max-width:none}body.api-mode .content{padding:18px 30px 0}body.api-mode .api-panel{display:block}
-    @media(max-width:900px){.layout{grid-template-columns:1fr}.sidebar{position:static;height:auto;max-height:240px;border-right:0;border-bottom:1px solid #e3ebe5;padding:18px 24px}.content{padding:28px 22px 70px}.topbar{padding:0 16px;gap:12px}.brand{font-size:16px}.tab{padding:8px;font-size:12px}.app-link{display:none}body.api-mode .content{padding:8px}}
+    :root{font-family:system-ui,-apple-system,"Noto Sans SC",sans-serif;color:#26362f;background:#fff}
+    *{box-sizing:border-box}body{margin:0}a{color:#18775b;text-decoration:none}a:hover{text-decoration:underline}
+    .topbar{height:60px;background:#fff;border-bottom:1px solid #e1e9e3;display:flex;align-items:center;gap:28px;padding:0 24px;position:sticky;top:0;z-index:3}
+    .brand{font-weight:800;font-size:18px;color:#1d5544;white-space:nowrap}.topbar nav{display:flex;gap:4px}.tab{display:inline-block;padding:9px 13px;border-radius:7px;color:#536b5e;font-size:13px}.tab.active,.tab:hover{background:#eaf5ee;color:#156d51;text-decoration:none}.app-link{margin-left:auto;white-space:nowrap;font-size:13px}
+    .layout{display:grid;grid-template-columns:260px minmax(0,1fr) 210px;max-width:1620px;min-height:calc(100vh - 60px);margin:0 auto}.sidebar{border-right:1px solid #e4ebe5;background:#f9fbf9;padding:22px 15px 70px;position:sticky;top:60px;height:calc(100vh - 60px);overflow:auto}.sidebar-label{display:block;font-size:11px;font-weight:800;letter-spacing:.12em;color:#83988c;margin:3px 11px 22px}.nav-group{margin:0 0 21px}.nav-group h2{font-size:11px;color:#87998e;letter-spacing:.07em;margin:0 11px 6px}.nav-page{display:block;color:#40594b;font-size:13px;line-height:1.45;padding:8px 11px;border-radius:7px}.nav-page:hover,.nav-page.active{background:#e5f2e9;color:#16694d;text-decoration:none}.nav-page.active{font-weight:700}
+    .content{min-width:0;padding:45px min(5vw,64px) 90px}.article{max-width:860px;margin:0 auto;line-height:1.82;font-size:15px}.breadcrumb{font-size:12px;color:#91a194;margin:0 auto 23px;max-width:860px}.article h1,.article h2,.article h3{line-height:1.38;scroll-margin-top:88px;color:#203a2d}.article h1{font-size:31px;margin:0 0 23px}.article h2{font-size:23px;padding-top:15px;margin-top:40px}.article h3{font-size:18px;margin-top:30px}.article p,.article li{overflow-wrap:anywhere}.article p{margin:13px 0}.article ul,.article ol{padding-left:24px}.article li{margin:5px 0}.article pre{background:#1d2d29;color:#e5f2e8;border-radius:9px;padding:17px 19px;overflow:auto;line-height:1.6;font-size:13px}.article code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em}.article :not(pre)>code{background:#edf4ef;padding:2px 5px;border-radius:4px}.article table{border-collapse:collapse;display:block;overflow:auto;width:100%;font-size:13px}.article th,.article td{border:1px solid #dce6df;padding:9px 12px;text-align:left;vertical-align:top}.article th{background:#f2f7f3}.article blockquote{border-left:4px solid #75b99d;margin:20px 0;padding:2px 20px;background:#f5faf6}
+    .on-page{position:sticky;top:60px;height:calc(100vh - 60px);overflow:auto;padding:28px 16px;border-left:1px solid #edf1ed;font-size:12px;color:#789084}.on-page strong{display:block;margin-bottom:13px}.on-page ul{list-style:none;padding-left:10px;margin:0}.on-page>.toc>ul{padding:0}.on-page li{margin:9px 0;line-height:1.5}.on-page a{color:#718678}.adjacent{max-width:860px;margin:54px auto 0;padding-top:20px;border-top:1px solid #e6ece6;display:flex;justify-content:space-between;gap:16px}.adjacent a{display:flex;flex-direction:column;min-width:0;padding:12px 16px;border:1px solid #e2eae3;border-radius:9px;flex:1;font-weight:650}.adjacent a:last-child{text-align:right}.adjacent small{color:#8ba092;font-weight:400;margin-bottom:4px}
+    .api-panel{display:none;height:calc(100vh - 115px);min-height:640px}.api-panel iframe{border:0;width:100%;height:100%;background:#fff}.api-note{font-size:13px;color:#698074;margin-bottom:10px}body.api-mode .sidebar,body.api-mode .on-page,body.api-mode .article,body.api-mode .breadcrumb,body.api-mode .adjacent{display:none}body.api-mode .layout{display:block;max-width:none}body.api-mode .content{padding:14px 28px 0}body.api-mode .api-panel{display:block}
+    @media(max-width:1180px){.layout{grid-template-columns:250px minmax(0,1fr)}.on-page{display:none}.content{padding:36px 34px 80px}}@media(max-width:720px){.topbar{padding:0 15px;gap:8px}.brand{font-size:15px}.tab{font-size:12px;padding:7px}.app-link{display:none}.layout{display:block}.sidebar{position:static;height:auto;max-height:245px;border-right:0;border-bottom:1px solid #e4ebe5;padding:13px 15px;overflow:auto}.sidebar-label{margin:0 10px 8px}.nav-group{display:inline-block;vertical-align:top;margin:0 16px 0 0}.nav-page{padding:5px 10px}.content{padding:26px 19px 65px}.article h1{font-size:26px}body.api-mode .content{padding:8px}}
   </style>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="/docs">✦ FutureWork 文档</a>
-    <nav aria-label="文档导航">
-      <a class="tab" data-tab="manual" href="/docs">使用手册</a>
-      <a class="tab" data-tab="external" href="/docs/external-agents">外部 Agent 接入</a>
-      <a class="tab" data-tab="api" href="/docs#api">API 接口</a>
-    </nav>
+    <nav aria-label="文档类型"><a class="tab" data-tab="manual" href="/docs">使用手册</a><a class="tab" data-tab="api" href="/docs#api">API 接口</a></nav>
     <a class="app-link" href="/">返回聊天 ↗</a>
   </header>
   <div class="layout">
-    <aside class="sidebar" aria-label="本页目录"><strong>{{DOC_TITLE}} · 目录</strong>{{DOC_TOC}}</aside>
+    <aside class="sidebar" aria-label="文档章节"><span class="sidebar-label">使用手册</span>{{DOC_NAV}}</aside>
     <main class="content">
+      <div class="breadcrumb">FutureWork 文档 / {{DOC_TITLE}}</div>
       <article class="article">{{DOC_CONTENT}}</article>
-      <section class="api-panel" aria-label="交互式 API 接口">
-        <div class="api-note">这里可查看接口参数并发起请求。也可<a href="/docs/api" target="_blank" rel="noopener">单独打开 API 接口文档 ↗</a></div>
-        <iframe title="FutureWork API 接口文档" data-src="/docs/api"></iframe>
-      </section>
+      <nav class="adjacent" aria-label="相邻章节">{{DOC_ADJACENT}}</nav>
+      <section class="api-panel" aria-label="交互式 API 接口"><div class="api-note">接口参数与在线调试；也可<a href="/docs/api" target="_blank" rel="noopener">单独打开 ↗</a></div><iframe title="FutureWork API 接口文档" data-src="/docs/api"></iframe></section>
     </main>
+    <aside class="on-page" aria-label="本页目录"><strong>本页目录</strong>{{DOC_TOC}}</aside>
   </div>
   <script>
-    // Keep the user guide and Swagger API reference under one /docs entry point.
+    // Switch between the user guide and the existing Swagger API reference.
     function selectTab(){
-      const api = location.hash === '#api';
-      document.body.classList.toggle('api-mode', api);
-      const current = api ? 'api' : location.pathname.includes('external-agents') ? 'external' : 'manual';
-      document.querySelectorAll('[data-tab]').forEach(tab => tab.classList.toggle('active', tab.dataset.tab === current));
-      if(api){const frame=document.querySelector('.api-panel iframe');if(!frame.src)frame.src=frame.dataset.src;}
+      const api=location.hash==='#api';
+      document.body.classList.toggle('api-mode',api);
+      document.querySelectorAll('[data-tab]').forEach(tab=>tab.classList.toggle('active',tab.dataset.tab===(api?'api':'manual')));
+      if(api){const frame=document.querySelector('.api-panel iframe');if(!frame.getAttribute('src'))frame.setAttribute('src',frame.dataset.src);}
     }
     addEventListener('hashchange',selectTab);selectTab();
   </script>

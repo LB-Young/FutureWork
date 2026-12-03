@@ -1,0 +1,34 @@
+{
+  "sections": [
+    {"title": "开始使用", "pages": [
+      {"slug": "overview", "title": "项目概览"},
+      {"slug": "installation", "title": "安装与初始化"},
+      {"slug": "quickstart", "title": "快速开始"}
+    ]},
+    {"title": "使用指南", "pages": [
+      {"slug": "interface-api", "title": "界面与对话"},
+      {"slug": "entrypoints", "title": "Web、App、CLI 与 API"},
+      {"slug": "agents-teams", "title": "Agent 好友与群聊"},
+      {"slug": "tools-approvals", "title": "任务、工具与审批"},
+      {"slug": "data-memory", "title": "记忆与历史"}
+    ]},
+    {"title": "模型接入", "pages": [
+      {"slug": "model-providers", "title": "模型平台与别名"},
+      {"slug": "ollama", "title": "Ollama"},
+      {"slug": "vllm", "title": "vLLM"},
+      {"slug": "local-endpoints", "title": "多实例与局域网"},
+      {"slug": "company-http", "title": "公司 HTTP 代理"}
+    ]},
+    {"title": "扩展与集成", "pages": [
+      {"slug": "abilities", "title": "Skill、MCP 与 Workflow"},
+      {"slug": "external-agents", "title": "外部 Agent 好友"},
+      {"slug": "external-agent-cookbook", "title": "外部 Agent 接入 Cookbook"},
+      {"slug": "api", "title": "API 接入"}
+    ]},
+    {"title": "参考与排错", "pages": [
+      {"slug": "configuration", "title": "配置文件索引"},
+      {"slug": "troubleshooting", "title": "常见问题与排错"},
+      {"slug": "architecture", "title": "运行架构"}
+    ]}
+  ]
+}

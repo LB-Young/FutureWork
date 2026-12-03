@@ -3,13 +3,15 @@
 import asyncio
 import base64
 import binascii
+import json
 import re
 from contextlib import asynccontextmanager, suppress
+from html import escape
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import markdown
@@ -104,10 +106,19 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     app.state.database = database
     app.state.memory_store = memory_store
     app.state.home = user_home
+    docs_navigation = json.loads(WEB_DIRECTORY.joinpath("docs-nav.json").read_text(encoding="utf-8"))["sections"]
+    doc_pages = [page for section in docs_navigation for page in section["pages"]]
+    pages_by_slug = {page["slug"]: page for page in doc_pages}
 
-    def documentation_page(filename: str, title: str) -> HTMLResponse:
-        """Render bundled Markdown as a local manual alongside Swagger's API reference."""
-        source = WEB_DIRECTORY.joinpath(filename).read_text(encoding="utf-8")
+    def page_url(slug: str) -> str:
+        return "/docs" if slug == "overview" else f"/docs/guide/{slug}"
+
+    def documentation_page(slug: str) -> HTMLResponse:
+        """Render one bundled manual chapter with its cross-page navigation."""
+        page = pages_by_slug.get(slug)
+        if page is None:
+            raise HTTPException(404, "documentation page not found")
+        source = WEB_DIRECTORY.joinpath("docs", f"{slug}.md").read_text(encoding="utf-8")
         def heading_slug(value: str, separator: str) -> str:
             """Keep Chinese heading text in stable, readable fragment IDs."""
             words = re.sub(r"[^\w\s-]", "", value.casefold())
@@ -116,18 +127,36 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         renderer = markdown.Markdown(extensions=[TocExtension(slugify=heading_slug), "tables", "fenced_code", "sane_lists"])
         article = renderer.convert(source)
         template = WEB_DIRECTORY.joinpath("docs.html").read_text(encoding="utf-8")
-        html = (template.replace("{{DOC_TITLE}}", title)
+        navigation = "".join(
+            f'<div class="nav-group"><h2>{escape(section["title"])}</h2>' + "".join(
+                f'<a class="nav-page{" active" if item["slug"] == slug else ""}" '
+                f'href="{page_url(item["slug"])}">{escape(item["title"])}</a>'
+                for item in section["pages"]) + "</div>"
+            for section in docs_navigation)
+        position = doc_pages.index(page)
+        adjacent = "".join(
+            f'<a href="{page_url(item["slug"])}"><small>{label}</small>{escape(item["title"])}</a>'
+            for label, item in (("上一篇", doc_pages[position - 1]) if position else ("", None),
+                                ("下一篇", doc_pages[position + 1]) if position + 1 < len(doc_pages) else ("", None))
+            if item is not None)
+        html = (template.replace("{{DOC_TITLE}}", escape(page["title"]))
+                .replace("{{DOC_NAV}}", navigation)
+                .replace("{{DOC_ADJACENT}}", adjacent)
                 .replace("{{DOC_TOC}}", renderer.toc)
                 .replace("{{DOC_CONTENT}}", article))
         return HTMLResponse(html)
 
     @app.get("/docs", include_in_schema=False)
     def user_manual():
-        return documentation_page("manual.md", "使用手册")
+        return documentation_page("overview")
+
+    @app.get("/docs/guide/{slug}", include_in_schema=False)
+    def guide_page(slug: str):
+        return documentation_page(slug)
 
     @app.get("/docs/external-agents", include_in_schema=False)
     def external_agent_manual():
-        return documentation_page("external-agent-cookbook.md", "外部 Agent 接入")
+        return RedirectResponse(page_url("external-agent-cookbook"), status_code=307)
 
     def get_conversation(conversation_id: str) -> dict:
         if conversation_id == ASSISTANT:
