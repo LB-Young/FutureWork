@@ -226,6 +226,9 @@ def load_user_config(home: Path) -> dict:
         for package in bundled.joinpath(kind).iterdir():
             if package.joinpath(filename).is_file():
                 installed[kind].append(f"abilities/{kind}/{package.name}/{filename}")
+    for package in bundled.joinpath("mcp").iterdir():
+        if package.joinpath("manifest.toml").is_file():
+            installed["mcp"].append(f"abilities/mcp/{package.name}/manifest.toml")
     available_workflows = []
     runner = WorkflowRunner(home, workflow_limits)
     for path in installed["workflows"]:

@@ -31,11 +31,11 @@ def test_new_home_installs_multimedia_and_user_ability_directories(tmp_path):
     assert {agent["name"] for agent in bootstrap["agents"]} == {"小T", "小V", "Codex", "OpenClaw", "Claude Code"}
     assert [group["name"] for group in bootstrap["groups"]] == ["媒体群"]
     skill_root = files("futurework").joinpath("abilities", "skills")
-    assert {path.name for path in skill_root.iterdir() if path.joinpath("SKILL.md").is_file()} == {"skill-creator"}
+    assert {path.name for path in skill_root.iterdir() if path.joinpath("SKILL.md").is_file()} == {"skill-creator", "dynamic_plan"}
     assert (home / "user.md").read_text(encoding="utf-8") == ""
     for name in ("tools", "skills", "mcp", "workflows", "friends", "teams"):
         assert (home / "abilities" / name).is_dir()
-    assert "skill-creator" in (home / "agents" / "assistant.toml").read_text()
+    assert {"skill-creator", "dynamic_plan"}.issubset(config["agent_extensions"]["assistant"]["skills"])
     agents = [{**item, "status": "active"} for item in config["agents"]["seed"]]
     assert any(item.agent_id == "image" for item in TaskPlanner(config).assign_steps("生成图片", agents))
     assert any(item.agent_id == "video" for item in TaskPlanner(config).assign_steps("生成视频", agents))

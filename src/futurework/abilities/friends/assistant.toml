@@ -16,4 +16,4 @@ id = "default_fast"
 "planning.general" = 1.0
 
 [extensions]
-skills = ["skill-creator"]
+skills = ["skill-creator", "dynamic_plan"]

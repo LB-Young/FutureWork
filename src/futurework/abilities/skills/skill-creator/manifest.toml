@@ -1,4 +1,4 @@
-# 唯一随包提供的 Skill：指导创建并审查用户自建技能。
+# 内置 Skill：指导创建并审查用户自建技能。
 schema_version = 1
 id = "skill-creator"
 version = "0.0.1"

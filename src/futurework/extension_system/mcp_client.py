@@ -7,6 +7,7 @@ import json
 import os
 import re
 import tomllib
+from importlib.resources import files
 from pathlib import Path
 
 from futurework.integrations.model_gateway.credentials import _local_env
@@ -27,20 +28,27 @@ class MCPClient:
             raise ValueError("invalid MCP server ID")
         candidates = [self.home / "abilities" / "mcp" / server_id / "manifest.toml",
                       self.home / "mcp" / f"{server_id}.toml"]
+        manifest = None
         for path in candidates:
             if path.is_file():
                 if not path.resolve().is_relative_to(self.home.resolve()):
                     raise ValueError("MCP manifest path escapes user home")
                 with path.open("rb") as source:
                     manifest = tomllib.load(source)
-                if manifest.get("id") != server_id or manifest.get("enabled") is not True:
-                    raise ValueError("MCP server is disabled or has an invalid ID")
-                if not isinstance(manifest.get("command"), str) or not manifest["command"]:
-                    raise ValueError("MCP server command is required")
-                if not isinstance(manifest.get("args", []), list) or any(not isinstance(arg, str) for arg in manifest.get("args", [])):
-                    raise ValueError("invalid MCP server arguments")
-                return manifest
-        raise ValueError("MCP server not found")
+                break
+        if manifest is None:
+            resource = files("futurework").joinpath("abilities", "mcp", server_id, "manifest.toml")
+            if not resource.is_file():
+                raise ValueError("MCP server not found")
+            with resource.open("rb") as source:
+                manifest = tomllib.load(source)
+        if manifest.get("id") != server_id or manifest.get("enabled") is not True:
+            raise ValueError("MCP server is disabled or has an invalid ID")
+        if not isinstance(manifest.get("command"), str) or not manifest["command"]:
+            raise ValueError("MCP server command is required")
+        if not isinstance(manifest.get("args", []), list) or any(not isinstance(arg, str) for arg in manifest.get("args", [])):
+            raise ValueError("invalid MCP server arguments")
+        return manifest
 
     async def _session(self, server_id: str, tool_name: str = "", arguments: dict | None = None) -> object:
         manifest = self._manifest(server_id)

@@ -4,7 +4,7 @@
 
 ## Skill
 
-随包提供的 Skill 只有 `skill-creator`。小未可以在用户请求创建技能时调用 `skill_create`，审批通过后写入 `~/.FutureWork/abilities/skills/<技能ID>/`。你也可以手动在该目录放入 `SKILL.md`；旧版 `~/.FutureWork/skills/<技能ID>/` 仍可读取。
+随包提供两个 Skill：`skill-creator` 用于创建和审查技能，`dynamic_plan` 用于复杂任务的分步规划、逐步验收和中途修订。新初始化的小未默认启用这两个 Skill；已有用户目录的配置不会被覆盖，可在“配置能力”中自行启用 `dynamic_plan`。小未可以在用户请求创建技能时调用 `skill_create`，审批通过后写入 `~/.FutureWork/abilities/skills/<技能ID>/`。你也可以手动在该目录放入 `SKILL.md`；旧版 `~/.FutureWork/skills/<技能ID>/` 仍可读取。
 
 安装 Skill 不会自动授权任何好友。打开小未或原生好友对话框，点“配置能力”，在 Skill、Workflow、MCP 区域勾选并保存；也可以在对应的 `agents/assistant.toml` 或 `abilities/friends/<ID>.toml` 中配置：
 
@@ -15,15 +15,15 @@ workflows = ["工作流ID"]
 mcp = ["服务ID"]
 ```
 
-`load_skill` 只读取当前好友已启用的 Skill。Skill 提供方法说明，不授予额外文件或网络权限。动态计划由 `manage_plan` 工具处理，使用更新与验收两种操作，不是内置 Skill。
+`load_skill` 只读取当前好友已启用的 Skill。Skill 提供方法说明，不授予额外文件或网络权限。`dynamic_plan` 指导何时规划、如何验收和修订；若要把计划状态保存到系统，还需给该好友授权 `manage_plan` 工具。
 
 ## MCP
 
-在 `~/.FutureWork/abilities/mcp/<服务ID>/manifest.toml` 定义服务的 `id`、`enabled`、`command`、`args` 和可选环境变量列表。好友还必须在 `tools` 中启用 `mcp_list`、`mcp_call`，并在 `[extensions]` 中列出该 MCP 服务。模型先列出工具，再调用服务公开的工具；调用前验证授权与服务清单，默认需单次审批。新增 MCP 授权需要配置审批。当前支持本机 stdio 传输，尚不支持远程 HTTP MCP。
+在 `~/.FutureWork/abilities/mcp/<服务ID>/manifest.toml` 定义服务的 `id`、`enabled`、`command`、`args` 和可选环境变量列表。安装包未来新增并启用的内置 MCP 也会自动出现在配置清单中；内置的 `example_server` 目前是禁用示例，不会显示。好友还必须在 `tools` 中启用 `mcp_list`、`mcp_call`，并在 `[extensions]` 中列出该 MCP 服务。模型先列出工具，再调用服务公开的工具；调用前验证授权与服务清单，默认需单次审批。新增 MCP 授权需要配置审批。当前支持本机 stdio 传输，尚不支持远程 HTTP MCP。
 
 ## Workflow
 
-声明式 Workflow 写在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`。每个 `agent_task` 步骤包含 `id`、`agent_id`、`prompt` 和 `depends_on`，可以引用 `{{input}}` 和依赖步骤输出。授权给原生好友后，模型可调用 `workflow_run(workflow_id, input)`；只允许运行当前好友配置的 ID，执行前需要审批，不支持工作流递归调用。也可通过 `POST /api/v1/workflows/<ID>/runs` 直接执行，JSON 正文为 `{"input":"用户需求"}`。系统按依赖顺序调用 Agent Runtime，结果逐步保存到 `data/workflows/`；目前不支持任意脚本步骤和并行 DAG。新增 Workflow 授权也需配置审批。
+声明式 Workflow 写在 `~/.FutureWork/abilities/workflows/<ID>/workflow.toml`；安装包内启用的 Workflow（当前有 `product_launch`）也会出现在同一配置清单。每个 `agent_task` 步骤包含 `id`、`agent_id`、`prompt` 和 `depends_on`，可以引用 `{{input}}` 和依赖步骤输出。授权给原生好友后，模型可调用 `workflow_run(workflow_id, input)`；只允许运行当前好友配置的 ID，执行前需要审批，不支持工作流递归调用。也可通过 `POST /api/v1/workflows/<ID>/runs` 直接执行，JSON 正文为 `{"input":"用户需求"}`。系统按依赖顺序调用 Agent Runtime，结果逐步保存到 `data/workflows/`；目前不支持任意脚本步骤和并行 DAG。新增 Workflow 授权也需配置审批。
 
 ## 定时任务与用户画像
 

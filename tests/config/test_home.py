@@ -118,16 +118,16 @@ def test_team_profile_migration_preserves_content_and_rejects_conflicts(tmp_path
     assert "媒体协作" in target.read_text(encoding="utf-8")
 
 
-def test_old_assistant_skill_reference_is_migrated_without_replacing_custom_tools(tmp_path):
+def test_existing_assistant_skill_selection_is_preserved(tmp_path):
     home = ensure_home(tmp_path / "migration-home")
     assistant = home / "agents" / "assistant.toml"
-    old = assistant.read_text().replace('"skill-creator"', '"dynamic_plan"').replace('"skill_create", ', '')
+    old = assistant.read_text().replace('"skill-creator", ', '').replace('"skill_create", ', '')
     assistant.write_text(old)
     ensure_home(home)
     updated = assistant.read_text()
-    assert '"skill-creator"' in updated and '"skill_create"' in updated
-    assert '"dynamic_plan"' not in updated
-    assert validate_home(home)["agents"]["assistant"]["extensions"]["skills"] == ["skill-creator"]
+    assert '"skill-creator"' not in updated and '"skill_create"' not in updated
+    assert '"dynamic_plan"' in updated
+    assert validate_home(home)["agents"]["assistant"]["extensions"]["skills"] == ["dynamic_plan"]
 
 
 def test_lan_local_model_requires_explicit_http_opt_in(tmp_path):
