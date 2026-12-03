@@ -3,14 +3,17 @@
 import asyncio
 import base64
 import binascii
+import re
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+import markdown
+from markdown.extensions.toc import TocExtension
 
 from futurework.config import WEB_DIRECTORY, database_path, load_config
 from futurework.abilities.tools.schedule import ScheduleStore
@@ -96,11 +99,35 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     with database.transaction() as connection:
         memory_store.sync(connection)
     database.journal = memory_store
-    app = FastAPI(title="FutureWork API", version="0.0.1")
+    app = FastAPI(title="FutureWork API", version="0.0.1", docs_url="/docs/api")
     app.state.config = config
     app.state.database = database
     app.state.memory_store = memory_store
     app.state.home = user_home
+
+    def documentation_page(filename: str, title: str) -> HTMLResponse:
+        """Render bundled Markdown as a local manual alongside Swagger's API reference."""
+        source = WEB_DIRECTORY.joinpath(filename).read_text(encoding="utf-8")
+        def heading_slug(value: str, separator: str) -> str:
+            """Keep Chinese heading text in stable, readable fragment IDs."""
+            words = re.sub(r"[^\w\s-]", "", value.casefold())
+            return re.sub(r"\s+", separator, words).strip(separator)
+
+        renderer = markdown.Markdown(extensions=[TocExtension(slugify=heading_slug), "tables", "fenced_code", "sane_lists"])
+        article = renderer.convert(source)
+        template = WEB_DIRECTORY.joinpath("docs.html").read_text(encoding="utf-8")
+        html = (template.replace("{{DOC_TITLE}}", title)
+                .replace("{{DOC_TOC}}", renderer.toc)
+                .replace("{{DOC_CONTENT}}", article))
+        return HTMLResponse(html)
+
+    @app.get("/docs", include_in_schema=False)
+    def user_manual():
+        return documentation_page("manual.md", "使用手册")
+
+    @app.get("/docs/external-agents", include_in_schema=False)
+    def external_agent_manual():
+        return documentation_page("external-agent-cookbook.md", "外部 Agent 接入")
 
     def get_conversation(conversation_id: str) -> dict:
         if conversation_id == ASSISTANT:
