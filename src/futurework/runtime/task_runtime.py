@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 
 from futurework.runtime.team_runtime import TeamRuntime
 from futurework.runtime.agent_executor import AgentRuntime
@@ -11,6 +12,12 @@ from futurework.services.delegation_service import DelegationService
 from futurework.runtime.errors import retry_operation
 from futurework.runtime.run_params import RunParams
 from futurework.runtime.task_factory import Task, TaskFactory, TaskKind, TaskResult
+from futurework.extension_system.workflow_runner import WorkflowRunner
+from futurework.contexts.types import ScopeKey
+from futurework.kinds import FRIEND
+
+
+_workflow_active: ContextVar[bool] = ContextVar("futurework_workflow_active", default=False)
 
 
 class RequestConflict(Exception):
@@ -33,6 +40,27 @@ class TaskRuntime:
             database, config, message_service, self.agent, self.team)
         self.agent.agent_service = agent_service
         self.agent.group_service = group_service
+        self.workflow_runner = WorkflowRunner(config["home"], config["workflow"])
+        self.agent.workflow_executor = self.run_workflow
+
+    async def run_workflow(self, workflow_id: str, user_input: str) -> dict:
+        """Execute one granted workflow without allowing recursive workflow calls."""
+        if _workflow_active.get():
+            raise ValueError("nested workflow runs are not supported")
+        token = _workflow_active.set(True)
+        try:
+            async def execute_step(agent_id: str, prompt: str) -> str:
+                agent = self.database.agent(agent_id)
+                if not agent or agent["status"] != "active":
+                    raise ValueError(f"workflow Agent {agent_id} is unavailable")
+                answer = await self.agent.respond(agent, [{"from": "me", "text": prompt}], ScopeKey(FRIEND, agent_id))
+                with self.database.transaction() as connection:
+                    self.message_service.insert(connection, agent_id, "system", "Workflow", prompt)
+                    self.message_service.insert(connection, agent_id, "agent", agent["name"], answer)
+                return answer
+            return await self.workflow_runner.run(workflow_id, user_input, execute_step)
+        finally:
+            _workflow_active.reset(token)
 
     def _duplicate(self, connection, params: RunParams) -> TaskResult | None:
         """Return the original result for a repeated client message ID."""

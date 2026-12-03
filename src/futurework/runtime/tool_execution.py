@@ -18,14 +18,14 @@ from futurework.runtime.tool_dispatch import REPLAY_SAFE_TOOLS, SCHEMAS, ToolReg
 
 
 JSON_OUTPUTS = {"delegate_task": dict, "manage_running_tasks": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
-                "search_memory": dict, "manage_plan": dict,
+                "search_memory": dict, "manage_plan": dict, "workflow_run": dict,
                 "manage_schedule": (dict, list), "update_user_profile": str}
 JSON_REQUIRED = {"delegate_task": {"task_id", "status"},
                  "manage_friend": {"id", "name"},
                  "manage_team": {"id", "name", "member_ids", "mode"},
                  "find_friends_and_teams": {"assistant", "friends", "teams", "matches", "query", "target_kind"},
                  "search_memory": {"tier", "scope", "matches"},
-                 "manage_plan": set()}
+                 "manage_plan": set(), "workflow_run": {"run_id", "workflow_id", "status", "steps"}}
 
 
 class OutputValidationError(ValueError):
@@ -174,7 +174,7 @@ class ToolExecutionLayer:
             result = ToolResult(f"tool call denied: {type(error).__name__}", False, "invalid_input" if not isinstance(error, PermissionError) else "denied")
             self._audit(call, "deny", result, int((perf_counter() - started) * 1000), error=error)
             return result
-        requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team"})
+        requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team", "workflow_run"})
                            and call.name in self.policy["require_approval_for"]
                            and not (call.name == "manage_schedule" and call.arguments["operation"] == "list"))
         if requires_review:
@@ -206,7 +206,7 @@ class ToolExecutionLayer:
             try:
                 output = await asyncio.wait_for(
                     self.registry.execute(call.name, call.arguments, raise_errors=True),
-                    timeout=self.policy["delegation_timeout_seconds"] if call.name == "delegate_task"
+                    timeout=self.policy["delegation_timeout_seconds"] if call.name in {"delegate_task", "workflow_run"}
                     else self.policy["call_timeout_seconds"])
                 result = self._validate_output(call, output)
                 result = ToolResult(result.content, result.success, result.error_code,

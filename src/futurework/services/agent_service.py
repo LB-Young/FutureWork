@@ -9,6 +9,8 @@ from futurework.algorithm import TaskPlanner
 from futurework.contexts.types import ScopeKey
 from futurework.database import decode_agent, utc_now
 from futurework.extension_system.skill_loader import load_skills
+from futurework.extension_system.workflow_runner import WorkflowRunner
+from futurework.extension_system.mcp_client import MCPClient
 from futurework.kinds import ASSISTANT, FRIEND, NATIVE
 from futurework.abilities.tools.management import atomic_text
 
@@ -35,6 +37,7 @@ class AgentService:
 
     def create_agent(self, name: str, role: str, *, model: str | None = None,
                      tools: list[str] | None = None, skills: list[str] | None = None,
+                     workflows: list[str] | None = None, mcp: list[str] | None = None,
                      capabilities: dict[str, float] | None = None) -> dict:
         """Validate an explicit Agent request, create its file, and greet the user."""
         name, role = name.strip(), role.strip()
@@ -54,7 +57,17 @@ class AgentService:
             raise AgentServiceError(422, "duplicate Skill")
         try:
             load_skills(self.config["home"], selected_skills, self.config["skill_policy"]["max_skill_chars"])
-        except ValueError as error:
+            selected_workflows = list(workflows or [])
+            selected_mcp = list(mcp or [])
+            if any(not isinstance(value, str) for value in [*selected_workflows, *selected_mcp]) or len(selected_workflows) != len(set(selected_workflows)) or len(selected_mcp) != len(set(selected_mcp)):
+                raise ValueError("invalid or duplicate Workflow or MCP")
+            for workflow_id in selected_workflows:
+                WorkflowRunner(self.config["home"], self.config["workflow"]).load(workflow_id)
+            for server_id in selected_mcp:
+                MCPClient(self.config["home"], self.config["mcp"])._manifest(server_id)
+            if selected_mcp and not {"mcp_list", "mcp_call"}.issubset(selected_tools):
+                raise ValueError("MCP requires mcp_list and mcp_call tool grants")
+        except (ValueError, OSError) as error:
             raise AgentServiceError(422, str(error)) from error
         capability = self.planner.plan_steps(role)[0]["capability"]
         selected_capabilities = capabilities if capabilities is not None else {
@@ -66,13 +79,15 @@ class AgentService:
         with self.config_store.batch() as write_config, self.database.transaction() as connection:
             created = self.create(connection, write_config, name, role, capability,
                                   model=selected_model, tools=selected_tools,
-                                  skills=selected_skills, capabilities=selected_capabilities)
+                                  skills=selected_skills, workflows=selected_workflows, mcp=selected_mcp,
+                                  capabilities=selected_capabilities)
             self.message_service.insert(connection, created["id"], "agent", created["name"],
                                         f"你好，我是{created['name']}。我的职责是{created['role']}。")
         if self.memory_store is not None:
             self.memory_store.ensure_profile(ScopeKey(FRIEND, created["id"]))
         self.config["agent_execution"][created["id"]] = {"kind": NATIVE}
-        self.config["agent_extensions"][created["id"]] = {"skills": selected_skills}
+        self.config["agent_extensions"][created["id"]] = {"skills": selected_skills,
+                                                         "workflows": selected_workflows, "mcp": selected_mcp}
         return created
 
     def update_friend_identity(self, friend_id: str, changes: dict[str, str]) -> dict:
@@ -137,11 +152,33 @@ class AgentService:
             raise AgentServiceError(422, "unknown or duplicate tool")
         if existing["version"] != proposal["expected_version"]:
             raise AgentServiceError(409, "agent configuration has changed")
+        current_extensions = self.config["agent_extensions"].get(agent_id, {})
+        extensions = {key: (current_extensions.get(key, []) if proposal.get(key) is None else proposal[key])
+                      for key in ("skills", "workflows", "mcp")}
+        for key, values in extensions.items():
+            if not isinstance(values, list) or len(values) != len(set(values)) or any(not isinstance(value, str) for value in values):
+                raise AgentServiceError(422, f"invalid or duplicate {key}")
+        try:
+            load_skills(self.config["home"], extensions["skills"], self.config["skill_policy"]["max_skill_chars"])
+            runner = WorkflowRunner(self.config["home"], self.config["workflow"])
+            for workflow_id in extensions["workflows"]:
+                runner.load(workflow_id)
+            client = MCPClient(self.config["home"], self.config["mcp"])
+            for server_id in extensions["mcp"]:
+                client._manifest(server_id)
+        except (ValueError, OSError) as error:
+            raise AgentServiceError(422, str(error)) from error
+        if extensions["mcp"] and not {"mcp_list", "mcp_call"}.issubset(tools):
+            raise AgentServiceError(422, "MCP requires mcp_list and mcp_call tool grants")
+        proposal = {**proposal, **extensions}
         added = set(tools) - set(existing["tools"])
-        high_risk = added.intersection(self.config["permissions"]["approval_required_tools"]) or (existing["approval"] and not proposal["approval"])
+        high_risk = (added.intersection(self.config["permissions"]["approval_required_tools"])
+                     or set(extensions["mcp"]) - set(current_extensions.get("mcp", []))
+                     or set(extensions["workflows"]) - set(current_extensions.get("workflows", []))
+                     or (existing["approval"] and not proposal["approval"]))
         if high_risk:
             approval_id = str(uuid4())
-            description = f"将 {existing['name']} 的权限更新为：{', '.join(tools) or '无工具'}；模型：{proposal['model']}；关键操作审批：{'开启' if proposal['approval'] else '关闭'}"
+            description = f"将 {existing['name']} 的权限更新为：{', '.join(tools) or '无工具'}；模型：{proposal['model']}；Skill：{extensions['skills']}；Workflow：{extensions['workflows']}；MCP：{extensions['mcp']}；关键操作审批：{'开启' if proposal['approval'] else '关闭'}"
             expires_at = (datetime.now(timezone.utc) + timedelta(hours=self.config["limits"]["approval_ttl_hours"])).isoformat()
             with self.database.transaction() as connection:
                 connection.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
@@ -160,6 +197,7 @@ class AgentService:
                 "icon": "✦", "color": "#efe8dc", "ink": "#7b5a49",
                 "model": definition["model"]["id"], "tools": list(definition.get("tools", [])),
                 "capabilities": definition.get("capabilities", {}),
+                "extensions": self.config["agent_extensions"].get(ASSISTANT, {}),
                 "approval": definition.get("approval", True), "version": definition.get("version", 1)}
 
     def pending_approvals(self) -> list[dict]:
@@ -195,7 +233,8 @@ class AgentService:
 
     def create(self, connection, write_config, name: str, role: str, capability: str, *,
                model: str | None = None, tools: list[str] | None = None,
-               skills: list[str] | None = None, capabilities: dict[str, float] | None = None) -> dict:
+               skills: list[str] | None = None, workflows: list[str] | None = None,
+               mcp: list[str] | None = None, capabilities: dict[str, float] | None = None) -> dict:
         """Create an Agent in an existing database and file batch."""
         if connection.execute("SELECT COUNT(*) FROM agents WHERE status='active'").fetchone()[0] >= self.config["limits"]["max_agents"]:
             raise AgentServiceError(409, "agent limit reached")
@@ -212,6 +251,7 @@ class AgentService:
             "tools": list(self.config["permissions"]["safe_default_tools"] if tools is None else tools),
             "capabilities": capabilities or {capability: self.config["matching"]["auto_agent_proficiency"]},
             "skills": list(skills or []),
+            "workflows": list(workflows or []), "mcp": list(mcp or []),
             "approval": True, "version": 1, "status": "active",
         }
         self.database.insert_agent(connection, agent)
@@ -226,11 +266,13 @@ class AgentService:
             if current["version"] != proposal["expected_version"]:
                 raise AgentServiceError(409, "agent configuration has changed")
             updated = {**current, "model": proposal["model"], "tools": proposal["tools"],
-                       "approval": proposal["approval"], "version": current["version"] + 1}
+                       "approval": proposal["approval"], "version": current["version"] + 1,
+                       **{key: proposal[key] for key in ("skills", "workflows", "mcp")}}
             write_config("agents", updated)
             self.config["assistant"].update({"model": {**self.config["assistant"]["model"], "id": updated["model"]},
                                              "tools": updated["tools"], "approval": updated["approval"],
                                              "version": updated["version"]})
+            self.config["agent_extensions"][agent_id] = {key: proposal[key] for key in ("skills", "workflows", "mcp")}
             self.database.emit(connection, "agent.updated", {"agent_id": agent_id})
             return
         current = connection.execute("SELECT version FROM agents WHERE id=?", (agent_id,)).fetchone()
@@ -241,5 +283,6 @@ class AgentService:
             (proposal["model"], json.dumps(proposal["tools"], ensure_ascii=False), int(proposal["approval"]), agent_id),
         )
         row = connection.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
-        write_config("agents", decode_agent(row))
+        write_config("agents", {**decode_agent(row), **{key: proposal[key] for key in ("skills", "workflows", "mcp")}})
+        self.config["agent_extensions"][agent_id] = {key: proposal[key] for key in ("skills", "workflows", "mcp")}
         self.database.emit(connection, "agent.updated", {"agent_id": agent_id})

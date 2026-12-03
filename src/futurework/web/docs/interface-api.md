@@ -22,6 +22,6 @@
 
 ## 配置 Agent
 
-打开小未或原生好友对话时，可进入“配置能力”调整 FutureWork 模型、工具和审批选项；高风险权限变更需要审批。Codex、OpenClaw、Claude Code 等外接好友自行管理模型和内部工具，配置抽屉只说明连接方式。外接执行器的实际命令等参数见[外部 Agent 好友](/docs/guide/external-agents)。
+打开小未或原生好友对话时，可进入“配置能力”调整 FutureWork 模型、工具、Skill、Workflow、MCP 和审批选项；新增 MCP 或 Workflow 授权、高风险工具权限变更需要审批。Codex、OpenClaw、Claude Code 等外接好友自行管理模型和内部工具，配置抽屉只说明连接方式。外接执行器的实际命令等参数见[外部 Agent 好友](/docs/guide/external-agents)。
 
 若你要用脚本访问相同会话与任务，参阅 [API 接入](/docs/guide/api)及[交互式接口说明](/docs#api)。

@@ -73,6 +73,8 @@ class ToolApprovalStore:
 
     def still_granted(self, agent_id: str, tool_name: str) -> bool:
         """Recheck the current Agent grant after a potentially long approval wait."""
+        if tool_name == "workflow_run":
+            return bool(self.config["agent_extensions"].get(agent_id, {}).get("workflows"))
         if agent_id == "assistant":
             grants = set(self.config["assistant"].get("tools", []))
             grants.update({"search_memory", "update_user_profile"})

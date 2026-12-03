@@ -7,6 +7,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from futurework.extension_system.skill_loader import load_skills
+from futurework.extension_system.workflow_runner import WorkflowRunner
+from futurework.extension_system.mcp_client import MCPClient
 from futurework.kinds import ASSISTANT, CONTROLLED, EXECUTION_KINDS, FRIEND, NATIVE, SWARM, TEAM, HTTP, PROCESS, CLI
 
 
@@ -104,6 +106,10 @@ def load_user_config(home: Path) -> dict:
     settings = {name: read_toml(home / f"{name}.toml") for name in (
         "tools", "matching", "planner", "runtime", "context", "extensions"
     )}
+    with files("futurework").joinpath("defaults", "extensions.toml").open("rb") as source:
+        extension_defaults = tomllib.load(source)
+    workflow_limits = {**extension_defaults["workflow"], **settings["extensions"].get("workflow", {})}
+    mcp_settings = {**extension_defaults["mcp"], **settings["extensions"].get("mcp", {})}
     agents = read_definitions(home / "agents")
     if set(agents) != {ASSISTANT}:
         raise ValueError("agents/ 只能包含 assistant.toml；好友定义应放在 abilities/friends/")
@@ -175,7 +181,22 @@ def load_user_config(home: Path) -> dict:
                     raise ValueError(f"CLI Agent {agent_id} response_item_path requires JSON")
             if profile.get("approval_protocol") and kind != PROCESS:
                 raise ValueError(f"Agent {agent_id} approval_protocol requires process execution")
-        load_skills(home, agent.get("extensions", {}).get("skills", []), settings["extensions"]["policy"].get("max_skill_chars", 12000))
+        extensions = agent.get("extensions", {})
+        if not isinstance(extensions, dict):
+            raise ValueError(f"Invalid extensions for Agent {agent_id}")
+        for extension_type in ("skills", "workflows", "mcp"):
+            values = extensions.get(extension_type, [])
+            if not isinstance(values, list) or any(not isinstance(value, str) for value in values) or len(values) != len(set(values)):
+                raise ValueError(f"Invalid {extension_type} for Agent {agent_id}")
+        load_skills(home, extensions.get("skills", []), settings["extensions"]["policy"].get("max_skill_chars", 12000))
+        runner = WorkflowRunner(home, workflow_limits)
+        for workflow_id in extensions.get("workflows", []):
+            runner.load(workflow_id)
+        client = MCPClient(home, mcp_settings)
+        for server_id in extensions.get("mcp", []):
+            client._manifest(server_id)
+        if extensions.get("mcp") and not {"mcp_list", "mcp_call"}.issubset(agent.get("tools", [])):
+            raise ValueError(f"Agent {agent_id} must grant mcp_list and mcp_call for MCP")
     for team_id, team in teams.items():
         if not team.get("name"):
             raise ValueError(f"Incomplete Team definition: {home / 'teams' / f'{team_id}.toml'}")
@@ -198,7 +219,33 @@ def load_user_config(home: Path) -> dict:
     installed = {
         "skills": sorted(str(path.relative_to(home)) for root in (home / "skills", home / "abilities" / "skills") for path in root.rglob("SKILL.md")),
         "workflows": sorted(str(path.relative_to(home)) for root in (home / "workflows", home / "abilities" / "workflows") for path in root.rglob("workflow.toml")),
-        "mcp": sorted(str(path.relative_to(home)) for root in (home / "mcp", home / "abilities" / "mcp") for path in root.glob("*.toml")),
+        "mcp": sorted(str(path.relative_to(home)) for root in (home / "mcp", home / "abilities" / "mcp") for path in (*root.glob("*.toml"), *root.glob("*/manifest.toml")) if path.name != "README.md"),
     }
+    bundled = files("futurework").joinpath("abilities")
+    for kind, filename in (("skills", "SKILL.md"), ("workflows", "workflow.toml")):
+        for package in bundled.joinpath(kind).iterdir():
+            if package.joinpath(filename).is_file():
+                installed[kind].append(f"abilities/{kind}/{package.name}/{filename}")
+    available_workflows = []
+    runner = WorkflowRunner(home, workflow_limits)
+    for path in installed["workflows"]:
+        try:
+            runner.load(Path(path).parent.name)
+        except (ValueError, OSError):
+            continue
+        available_workflows.append(path)
+    installed["workflows"] = available_workflows
+    available_mcp = []
+    client = MCPClient(home, mcp_settings)
+    for path in installed["mcp"]:
+        item = Path(path)
+        server_id = item.parent.name if item.name == "manifest.toml" else item.stem
+        try:
+            client._manifest(server_id)
+        except (ValueError, OSError):
+            continue
+        available_mcp.append(path)
+    installed["mcp"] = available_mcp
+    installed = {kind: sorted(set(paths)) for kind, paths in installed.items()}
     return {"app": app, "models": models, "backends": backends, "settings": settings,
             "agents": agents, "teams": teams, "installed_extensions": installed}

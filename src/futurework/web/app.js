@@ -238,6 +238,22 @@ function openSettings() {
   $('#modelSelect').value = agent.model;
   $('#approvalToggle').checked = agent.approval;
   $('#toolToggles').innerHTML = (agent.id === 'assistant' ? bootstrap.assistant_tools : bootstrap.tools).map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-tool="${escapeHtml(tool)}" ${agent.tools.includes(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
+  for (const [kind, container] of [['skills', 'skillToggles'], ['workflows', 'workflowToggles'], ['mcp', 'mcpToggles']]) {
+    const ids = [...new Set((bootstrap.extensions?.[kind] || []).map((path) => {
+      const parts = path.split('/');
+      return kind === 'mcp' && parts.at(-1) !== 'manifest.toml' ? parts.at(-1).replace(/\.toml$/, '') : parts.at(-2);
+    }))].sort();
+    const enabled = agent.extensions?.[kind] || [];
+    $('#' + container).innerHTML = ids.length ? ids.map((id) => `<label class="setting-row"><span><strong>${escapeHtml(id)}</strong></span><input type="checkbox" data-extension="${kind}" value="${escapeHtml(id)}" ${enabled.includes(id) ? 'checked' : ''}/><span class="switch"></span></label>`).join('') : '<p>尚无可用配置，请在 ~/.FutureWork/abilities/ 中安装并重启服务。</p>';
+  }
+  $('#mcpToggles').onchange = () => {
+    if (document.querySelector('[data-extension="mcp"]:checked')) {
+      for (const name of ['mcp_list', 'mcp_call']) {
+        const input = document.querySelector(`[data-tool="${name}"]`);
+        if (input) input.checked = true;
+      }
+    }
+  };
   $('#overlay').hidden = false;
   $('#settingsDrawer').classList.add('open');
   $('#settingsDrawer').setAttribute('aria-hidden', 'false');
@@ -254,6 +270,9 @@ async function saveSettings() {
           ...[...document.querySelectorAll('[data-tool]:checked')].map((input) => input.dataset.tool),
           ...settingsAgent.tools.filter((tool) => !document.querySelector(`[data-tool="${CSS.escape(tool)}"]`))
         ])],
+        skills: [...document.querySelectorAll('[data-extension="skills"]:checked')].map((input) => input.value),
+        workflows: [...document.querySelectorAll('[data-extension="workflows"]:checked')].map((input) => input.value),
+        mcp: [...document.querySelectorAll('[data-extension="mcp"]:checked')].map((input) => input.value),
         approval: $('#approvalToggle').checked
       })
     });

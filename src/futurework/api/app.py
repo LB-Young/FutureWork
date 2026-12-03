@@ -29,8 +29,6 @@ from futurework.services.agent_service import AgentService, AgentServiceError
 from futurework.services.group_service import GroupService, GroupServiceError
 from futurework.services.message_service import MessageService
 from futurework.workers.task_worker import TaskRecoveryWorker
-from futurework.extension_system.workflow_runner import WorkflowRunner
-from futurework.contexts.types import ScopeKey
 from futurework.kinds import ASSISTANT, FRIEND, TEAM, CONTROLLED
 
 
@@ -49,6 +47,8 @@ class AgentInput(BaseModel):
     model: str | None = None
     tools: list[str] | None = None
     skills: list[str] | None = None
+    workflows: list[str] | None = None
+    mcp: list[str] | None = None
     capabilities: dict[str, float] | None = None
 
 
@@ -57,6 +57,9 @@ class AgentPatch(BaseModel):
     model: str
     tools: list[str]
     approval: bool
+    skills: list[str] | None = None
+    workflows: list[str] | None = None
+    mcp: list[str] | None = None
 
 
 class DecisionInput(BaseModel):
@@ -184,7 +187,6 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     app.state.task_runtime = task_runtime
     agent_runtime = task_runtime.agent
     recovery_worker = TaskRecoveryWorker(database, config, message_service, task_runtime)
-    workflow_runner = WorkflowRunner(user_home, config["workflow"])
     scheduler = ScheduleStore(user_home, config["schedule"])
 
     async def scheduled_request(job: dict) -> None:
@@ -221,7 +223,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     def bootstrap():
         pending_approval_count = len(database.inbox(config, "approvals"))
         return {
-            "agents": [{**agent, "execution_kind": config["agent_execution"].get(agent["id"], {}).get("kind", "native")}
+            "agents": [{**agent, "extensions": config["agent_extensions"].get(agent["id"], {}), "execution_kind": config["agent_execution"].get(agent["id"], {}).get("kind", "native")}
                        for agent in database.agents()], "assistant": agent_service.assistant(), "groups": database.groups(),
             "ui": config["ui"], "models": config["model"]["available_models"],
             "tools": config["permissions"]["available_tools"],
@@ -239,17 +241,8 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     @app.post("/api/v1/workflows/{workflow_id}/runs", status_code=201)
     async def run_workflow(workflow_id: str, body: WorkflowInput):
         """Execute a bounded declarative workflow through existing Agent runtimes."""
-        async def execute_step(agent_id: str, prompt: str) -> str:
-            agent = database.agent(agent_id)
-            if not agent or agent["status"] != "active":
-                raise ValueError(f"workflow Agent {agent_id} is unavailable")
-            answer = await agent_runtime.respond(agent, [{"from": "me", "text": prompt}], ScopeKey(FRIEND, agent_id))
-            with database.transaction() as connection:
-                message_service.insert(connection, agent_id, "system", "Workflow", prompt)
-                message_service.insert(connection, agent_id, "agent", agent["name"], answer)
-            return answer
         try:
-            return await workflow_runner.run(workflow_id, body.input, execute_step)
+            return await task_runtime.run_workflow(workflow_id, body.input)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
 
@@ -262,7 +255,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         result = agent_service.assistant() if agent_id == ASSISTANT else database.agent(agent_id)
         if not result:
             raise HTTPException(404, "agent not found")
-        return result
+        return {**result, "extensions": config["agent_extensions"].get(agent_id, {})}
 
     @app.get("/api/v1/agents/{agent_id}/health")
     async def agent_health(agent_id: str):
@@ -283,6 +276,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     def create_agent(body: AgentInput):
         return agent_service.create_agent(body.name, body.role, model=body.model,
                                           tools=body.tools, skills=body.skills,
+                                          workflows=body.workflows, mcp=body.mcp,
                                           capabilities=body.capabilities)
 
     @app.patch("/api/v1/agents/{agent_id}")

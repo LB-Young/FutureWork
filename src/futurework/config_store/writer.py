@@ -67,9 +67,11 @@ class ConfigStore:
             doc["tools"] = item["tools"]
             doc["capabilities"] = item["capabilities"]
             doc["approval"] = item["approval"]
-            if "skills" in item:
+            if any(key in item for key in ("skills", "workflows", "mcp")):
                 extensions = doc.get("extensions") or tomlkit.table()
-                extensions["skills"] = item["skills"]
+                for key in ("skills", "workflows", "mcp"):
+                    if key in item:
+                        extensions[key] = item[key]
                 doc["extensions"] = extensions
             doc.setdefault("kind", "friend")
             doc.setdefault("schema_version", 1)

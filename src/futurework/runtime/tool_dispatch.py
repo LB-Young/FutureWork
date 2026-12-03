@@ -52,13 +52,15 @@ SCHEMAS = {
     "manage_running_tasks": ("List running delegated tasks (operation=list), or stop one by exact task_id (operation=cancel). XiaoWei personal chat only. After cancellation ask the user for correction or process their new instructions as a fresh task.",
                              {"operation": {"type": "string", "enum": ["list", "cancel"]},
                               "task_id": {"type": "string"}}, ["operation"]),
-    "manage_friend": ("Create a friend (operation=create, name, role, model, tools, skills) or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
+    "manage_friend": ("Create a friend (operation=create, name, role, model, tools, skills, optional workflows and mcp) or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
                       {"operation": {"type": "string", "enum": ["create", "update"]},
                        "friend_id": {"type": "string"}, "identity": {"type": "object"},
                        "name": {"type": "string"}, "role": {"type": "string"},
                        "model": {"type": "string"},
                        "tools": {"type": "array", "items": {"type": "string"}},
                        "skills": {"type": "array", "items": {"type": "string"}},
+                       "workflows": {"type": "array", "items": {"type": "string"}},
+                       "mcp": {"type": "array", "items": {"type": "string"}},
                        "capabilities": {"type": "object"}}, []),
     "manage_team": ("Create a Team (operation=create, name, member_ids, mode) or update one (operation=update, team_id, changes object with optional name, member_ids, mode, purpose, collaboration_rules). Only XiaoWei's personal chat may call this tool; approval required.",
                     {"operation": {"type": "string", "enum": ["create", "update"]},
@@ -86,6 +88,8 @@ SCHEMAS = {
     "mcp_call": ("Call an advertised tool on an enabled MCP server after user approval.",
                  {"server_id": {"type": "string"}, "tool_name": {"type": "string"},
                   "arguments": {"type": "object"}}, ["server_id", "tool_name", "arguments"]),
+    "workflow_run": ("Run a workflow explicitly enabled for this Agent; its steps may call other Agents.",
+                     {"workflow_id": {"type": "string"}, "input": {"type": "string"}}, ["workflow_id", "input"]),
     "image_analyze": ("Analyze an HTTPS image URL or an image path in the user workspace.",
                       {"image_url": {"type": "string"}, "prompt": {"type": "string"}}, ["image_url"]),
     "generate_or_edit_media": ("Generate an image, edit an image, or generate a video using a configured media model.",
@@ -131,7 +135,7 @@ SCHEMAS = {
               "timeout": {"type": "integer"}}, ["command"]),
 }
 
-PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"})
+PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams", "workflow_run"})
 REPLAY_SAFE_TOOLS = frozenset({"calculator", "read_file", "find_files", "search_file_contents",
                                "search_memory", "load_skill", "fetch_webpage", "manage_schedule", "find_friends_and_teams"})
 
@@ -168,7 +172,7 @@ class ToolRegistry:
 
     def __init__(self, agent_id: str, grants: tuple[str, ...] | list[str], config: dict,
                  scope: ScopeKey | None = None, memory_store: MemoryStore | None = None,
-                 delegation_service=None, agent_service=None, group_service=None) -> None:
+                 delegation_service=None, agent_service=None, group_service=None, workflow_executor=None) -> None:
         self.agent_id = agent_id
         self.scope = scope
         self.memory_retriever = MemoryRetriever(memory_store) if scope and memory_store and config["memory"]["search_enabled"] else None
@@ -180,7 +184,10 @@ class ToolRegistry:
         self.delegation_service = delegation_service
         self.agent_service = agent_service
         self.group_service = group_service
-        self.mcp_servers = tuple(config.get("agent_extensions", {}).get(agent_id, {}).get("mcp", []))
+        self.workflows = tuple(config.get("agent_extensions", {}).get(agent_id, {}).get("workflows", []))
+        self.workflow_executor = workflow_executor
+        if self.workflows and workflow_executor is not None:
+            self.grants = tuple(dict.fromkeys((*self.grants, "workflow_run")))
 
     def schemas(self) -> list[dict]:
         """Expose only the tool schemas granted to this Agent."""
@@ -291,13 +298,22 @@ class ToolRegistry:
                 content = await video_edit_handler.run(arguments, self.config)
             elif name in {"mcp_list", "mcp_call"}:
                 server_id = arguments["server_id"]
-                if server_id not in self.mcp_servers:
+                if server_id not in self.config["agent_extensions"].get(self.agent_id, {}).get("mcp", []):
                     return ToolResult("MCP server is not enabled for this Agent", False)
                 mcp_client = MCPClient(self.config["home"], self.config["mcp"])
                 if name == "mcp_list":
                     content = json.dumps(await mcp_client.list_tools(server_id), ensure_ascii=False)
                 else:
                     content = await mcp_client.call_tool(server_id, arguments["tool_name"], arguments["arguments"])
+            elif name == "workflow_run":
+                if arguments["workflow_id"] not in self.config["agent_extensions"].get(self.agent_id, {}).get("workflows", []) or self.workflow_executor is None:
+                    return ToolResult("workflow is not enabled for this Agent", False)
+                outcome = await self.workflow_executor(arguments["workflow_id"], arguments["input"])
+                steps = outcome.get("steps", {})
+                budget = max(200, (self.config["tool_execution"]["max_output_chars"] - 2000) // max(1, len(steps)))
+                summary = {**outcome, "steps": {step_id: {**step, "output": step["output"][:budget]}
+                                                 for step_id, step in steps.items()}}
+                content = json.dumps(summary, ensure_ascii=False)
             elif name == "save_webpage_as_markdown":
                 content = await save_webpage_as_markdown_handler.run(arguments, self.config)
             elif name == "bash":

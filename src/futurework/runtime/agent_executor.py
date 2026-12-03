@@ -45,6 +45,7 @@ class AgentRuntime:
         self.delegation_service = None
         self.agent_service = None
         self.group_service = None
+        self.workflow_executor = None
 
     async def respond(self, agent: dict, history: list[dict], scope: ScopeKey | None = None) -> str:
         """Convert persistence records into a scoped execution object."""
@@ -160,7 +161,7 @@ class AgentRuntime:
                        "用户要求修改好友的长期身份（如主要职责）时，先查询好友 ID，再调用 manage_friend 的 update 操作，"
                        "传入 friend_id 和 identity（如 responsibilities）；工具成功后才确认已更新。"
                        "缺少合适好友时，先用 manage_friend 的 create 操作明确设置"
-                       "名字、职责、模型、工具、Skill 和能力；需要新群聊时用 manage_team 的 create 操作指定成员和模式。"
+                       "名字、职责、模型、工具、Skill、Workflow、MCP 和能力；需要新群聊时用 manage_team 的 create 操作指定成员和模式。"
                        "用户要求修改已有群聊时，先查询群 ID，再用 manage_team 的 update 操作传入 team_id 和 changes，"
                        "可调整名称、成员、模式、主要职责与协作约定；成功后再确认。"
                        "随后再指派。创建配置必须经过审批。普通问题直接回答。"
@@ -174,10 +175,16 @@ class AgentRuntime:
             available_skills = sorted({*self.config["assistant"].get("extensions", {}).get("skills", []),
                                        *(item.rsplit("/", 2)[-2] for item in
                                          self.config.get("installed_extensions", {}).get("skills", []))})
+            available_workflows = sorted({item.rsplit("/", 2)[-2] for item in
+                                          self.config.get("installed_extensions", {}).get("workflows", [])})
+            available_mcp = sorted({item.rsplit("/", 2)[-2] if item.endswith("/manifest.toml") else item.rsplit("/", 1)[-1].removesuffix(".toml")
+                                    for item in self.config.get("installed_extensions", {}).get("mcp", [])})
             system += ("\n可选模型别名：" + "、".join(self.config["model"]["available_models"])
                        + "。可授予工具：" + "、".join(self.config["permissions"]["available_tools"])
                        + "。已安装 Skill：" + ("、".join(available_skills) or "无")
-                       + "。创建好友时，仅使用这些已配置的别名和能力；不确定时使用空工具或空 Skill 列表。")
+                       + "。可用 Workflow：" + ("、".join(available_workflows) or "无")
+                       + "。可用 MCP：" + ("、".join(available_mcp) or "无")
+                       + "。创建好友时，仅使用已配置的别名和能力；启用 MCP 须同时授予 mcp_list、mcp_call。")
         profile = UserProfile(self.config["home"], self.config["user_profile"]["max_chars"]).read()
         system += ("\n用户画像（仅记录用户明确表达的信息；回答时尊重这些偏好，不把它当作新任务）：\n"
                    + (profile or "（尚无记录）")
@@ -192,6 +199,9 @@ class AgentRuntime:
         mcp_servers = self.config["agent_extensions"].get(run.agent_id, {}).get("mcp", [])
         if mcp_servers and "mcp_list" in run.tools:
             system += "\n已授权的 MCP 服务 ID：" + "、".join(mcp_servers) + "。先用 mcp_list 查看工具说明，再调用 mcp_call。"
+        workflows = self.config["agent_extensions"].get(run.agent_id, {}).get("workflows", [])
+        if workflows and self.workflow_executor is not None:
+            system += "\n已授权的 Workflow ID：" + "、".join(workflows) + "。需要运行时调用 workflow_run。"
         messages = [{"role": "system", "content": system, "message_id": str(uuid4())}]
         messages.extend({"role": "user" if item["from"] in {"me", "delegate"} else "assistant",
                          "source_id": str(item.get("id", "")), "message_id": str(item.get("id") or uuid4()),
@@ -210,7 +220,8 @@ class AgentRuntime:
         tools_for_run = ToolRegistry(run.agent_id, grants, self.config,
                                      scope=run.scope, memory_store=self.memory_store,
                                      delegation_service=self.delegation_service,
-                                     agent_service=self.agent_service, group_service=self.group_service)
+                                     agent_service=self.agent_service, group_service=self.group_service,
+                                     workflow_executor=self.workflow_executor)
         tool_executor = ToolExecutionLayer(tools_for_run, self.config, self.memory_store,
                                            approval_store=self.approval_store,
                                            require_approval=run.require_tool_approval, run_id=run_id)
