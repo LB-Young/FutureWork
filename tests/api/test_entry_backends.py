@@ -14,11 +14,11 @@ from futurework.adapters.api.app import create_app as create_api_app
 from futurework.adapters.cli.chat import run as cli_chat
 from futurework.adapters.web.app import create_app as create_web_app
 from futurework.home import ensure_home
-from futurework.integrations.agent_backends.base import AgentRequest
+from futurework.integrations.agent_backends.base import AgentBackendError, AgentRequest
 from futurework.integrations.agent_backends.subprocess_backend import SubprocessBackend
 from futurework.runtime.agent_executor import AgentRuntime
 from futurework.runtime.tool_approvals import ToolApprovalStore
-from futurework.runtime.errors import UncertainOutcomeError
+from futurework.runtime.errors import UncertainOutcomeError, explain_external_failure
 from futurework.contexts.types import ScopeKey
 from futurework.services.delegation_service import DelegationService
 from futurework.services.message_service import MessageService
@@ -138,6 +138,34 @@ def test_failed_external_friend_keeps_process_output(tmp_path):
     assert "failure detail" in trace[1]["transport_output"]["stderr"]
 
 
+def test_external_failure_explains_account_problem_without_echoing_raw_output(tmp_path):
+    home = configured_home(tmp_path)
+    (home / "workspace" / "agent.py").write_text(
+        '"""Simulate a provider rejecting the external Agent account."""\n'
+        'import json, sys\n'
+        'print(json.dumps({"result": "API Error: 402 insufficient balance (1008)", '
+        '"secret": "sk-sensitive-test-value"}))\n'
+        'sys.exit(1)\n', encoding="utf-8")
+    client = TestClient(create_web_app(home))
+    assert client.post("/api/v1/conversations/external/messages", json={
+        "client_message_id": str(uuid4()), "body": "hi"}).status_code == 202
+    message = client.get("/api/v1/conversations/external/messages").json()[-1]["text"]
+    assert "余额不足（402）" in message
+    assert "UncertainOutcomeError" not in message
+    assert "sk-sensitive" not in message
+
+
+@pytest.mark.parametrize(("output", "expected"), [
+    ("model_not_found", "模型不受当前账号支持"),
+    ("exclusive offline state ownership", "离线模式"),
+])
+def test_external_failure_categories_use_safe_messages(output, expected):
+    error = AgentBackendError("cli failed", {"stderr": output, "stdout": "sk-sensitive-test-value"})
+    detail = explain_external_failure(error)
+    assert expected in detail
+    assert "sk-sensitive" not in detail
+
+
 def test_headless_api_requires_key_and_uses_same_runtime(tmp_path, monkeypatch):
     home = configured_home(tmp_path)
     monkeypatch.setenv("FUTUREWORK_API_KEY", "local-test-token")
@@ -192,6 +220,7 @@ def test_codex_and_openclaw_command_contracts(tmp_path):
     claude = backend("claude_code_local")
     assert asyncio.run(codex.health())["ok"]
     assert asyncio.run(claw.health())["ok"]
+    assert "--local" not in claw.profile["arguments"]
     assert asyncio.run(claude.health())["ok"]
     assert asyncio.run(codex.run(request)) == "Codex 完成"
     assert asyncio.run(claw.run(request)) == "OpenClaw 完成"

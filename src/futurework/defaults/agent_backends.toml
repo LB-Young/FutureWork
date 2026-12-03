@@ -17,7 +17,7 @@ environment = ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]
 
 [profiles.openclaw_local]
 executable = "openclaw"
-arguments = ["agent", "--local", "--json", "--session-id", "{session_id}", "--timeout", "{timeout_seconds}", "--message", "{prompt}"]
+arguments = ["agent", "--json", "--session-id", "{session_id}", "--timeout", "{timeout_seconds}", "--message", "{prompt}"]
 health_arguments = ["config", "validate"]
 executable_dir_in_path = true
 response_format = "json"

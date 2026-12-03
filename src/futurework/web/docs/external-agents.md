@@ -40,3 +40,11 @@ profile = "my_agent"
 4. 在该好友私聊发送一个无副作用的测试任务，再让小未把明确任务分派给它。
 
 字段、协议消息、审批示例与排错步骤见[外部 Agent 接入 Cookbook](/docs/guide/external-agent-cookbook)。
+
+## 常见本机执行器问题
+
+- **Codex 报 `model_not_found`**：Codex 当前选中的模型不在该账号可用目录中。先用其 CLI 验证一个可用模型，再在 `agent_backends.toml` 的 `codex_local.arguments` 中为 `exec` 添加 `"-m", "模型ID"`；这样只覆盖 FutureWork 的调用，不改全局 Codex 配置。
+- **Claude Code 报 `402 insufficient balance`**：当前 Claude Code 所连接的模型接口余额不足。检查它自身的账号、接口地址及付款状态；修改 FutureWork 的工具权限无法解决余额问题。
+- **OpenClaw 报 `exclusive offline state ownership`**：Gateway 正在持有状态目录，而执行器参数含 `--local`。使用 Gateway 时，从 `openclaw_local.arguments` 中去掉 `--local`；只有确认 Gateway 已停且需要离线执行时才保留它。
+
+修改用户目录的 profile 后重启 FutureWork。网页中的失败消息只显示归类后的安全提示；完整命令输出仍保存在对应好友的 `external_calls.jsonl`，用于排查具体原因。

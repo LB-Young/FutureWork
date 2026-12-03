@@ -15,7 +15,7 @@ from futurework.integrations.model_gateway.types import ModelRequest
 from futurework.runtime.run_spec import AgentRun
 from futurework.runtime.tool_dispatch import ToolRegistry
 from futurework.runtime.tool_execution import ToolCall, ToolExecutionLayer
-from futurework.runtime.errors import UncertainOutcomeError, retry_operation
+from futurework.runtime.errors import ExternalAgentFailure, UncertainOutcomeError, explain_external_failure, retry_operation
 from futurework.kinds import ASSISTANT
 from futurework.kinds import FRIEND
 
@@ -143,7 +143,7 @@ class AgentRuntime:
                         "http_response": (getattr(error.response, "text", None)
                                           if getattr(error, "response", None) is not None else None),
                     })
-                raise UncertainOutcomeError(f"external Agent outcome is unknown: {type(error).__name__}") from error
+                raise ExternalAgentFailure(explain_external_failure(error)) from error
             if trace:
                 self.memory_store.record(run.scope, "external_calls", {
                     "type": "external_response", "run_id": run_id, "task_id": task_id,

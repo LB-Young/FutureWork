@@ -9,7 +9,7 @@ from futurework.runtime.team_runtime import TeamRuntime
 from futurework.runtime.agent_executor import AgentRuntime
 from futurework.runtime.tool_approvals import ToolApprovalStore
 from futurework.services.delegation_service import DelegationService
-from futurework.runtime.errors import retry_operation
+from futurework.runtime.errors import ExternalAgentFailure, retry_operation
 from futurework.runtime.run_params import RunParams
 from futurework.runtime.task_factory import Task, TaskFactory, TaskKind, TaskResult
 from futurework.extension_system.workflow_runner import WorkflowRunner
@@ -113,10 +113,11 @@ class TaskRuntime:
             return TaskResult(message_id=user_message["id"], status="cancelled")
         except Exception as error:
             task.status = "failed"
+            reason = error.user_detail if isinstance(error, ExternalAgentFailure) else type(error).__name__
             with self.database.transaction() as connection:
                 self.message_service.insert(
                     connection, params.conversation_id, "system", "系统",
-                    f"执行失败：{type(error).__name__}。消息已保存；请检查配置或稍后重试。")
+                    f"执行失败：{reason}。消息已保存；请检查配置或稍后重试。")
             return TaskResult(message_id=user_message["id"], status="failed")
         task.status = "completed"
         return TaskResult(message_id=user_message["id"], task_id=task_id)

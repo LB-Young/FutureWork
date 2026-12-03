@@ -172,6 +172,9 @@ curl http://127.0.0.1:8000/api/v1/agents/sample_agent/health
 | 启动时报未知 profile 或好友 ID | `abilities/friends/<id>.toml` 的文件名、`id`、`[execution].profile` 与 `agent_backends.toml` 的 `[profiles.<名字>]` 是否一致 |
 | `doctor` 报可执行文件不可用 | `executable` 的绝对路径、执行权限、启动 FutureWork 时的 PATH |
 | 健康检查成功，但对话失败 | 直接运行目标 CLI 的一次性任务；检查模型账号、`arguments`、`workdir` 和 `environment` |
+| Codex 返回 `model_not_found` | 在 `codex_local.arguments` 的 `exec` 后加 `"-m", "已验证可用的模型ID"`，避免继承当前不可用的全局模型 |
+| Claude Code 返回 402 | 检查 Claude Code 所用模型接口的余额或账单；此错误来自外部程序账户 |
+| OpenClaw 报离线状态目录占用 | Gateway 运行时去掉 `openclaw_local.arguments` 中的 `--local`，让请求走 Gateway |
 | JSON 解析失败或回复为空 | 检查真实标准输出是否为单个 JSON，以及 `response_path`、`response_item_path`、`response_fallback_path` |
 | 未找到结果文件 | `response_source = "file"` 时是否把 `{output_file}` 传给目标 CLI，目标程序是否真的写入 |
 | 超时或结果过长 | 调整 `timeout_seconds`、`max_output_bytes`、`max_answer_chars`，并检查目标程序是否卡在自身交互或审批提示 |

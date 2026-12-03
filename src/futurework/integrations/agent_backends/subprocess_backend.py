@@ -114,7 +114,7 @@ class SubprocessBackend:
             if len(stdout) > limit or len(stderr) > limit:
                 raise AgentBackendError(f"{self.kind} output exceeds configured limit", transport_output)
             if process.returncode:
-                detail = stderr.decode(errors="replace")[-500:]
+                detail = (stderr or stdout).decode(errors="replace")[-500:]
                 raise AgentBackendError(f"{self.kind} failed (exit {process.returncode}): {detail}", transport_output)
             if self.kind == CLI:
                 if self.profile.get("response_source", "stdout") == "file":
