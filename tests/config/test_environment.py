@@ -2,11 +2,12 @@
 
 import os
 import stat
+import asyncio
 
 from fastapi.testclient import TestClient
 
 from futurework.adapters.api.app import create_app as create_api_app
-from futurework.abilities.tools.skill_create.handler import run as create_skill
+from futurework.extension_system.skill_tools import invoke_skill_tool
 from futurework.config import load_config
 from futurework.environment import load_environment
 from futurework.home import ensure_home
@@ -35,8 +36,8 @@ def test_init_and_skill_creator_only_append_new_names(tmp_path):
     original = path.read_text(encoding="utf-8")
     edited = original.replace("DEEPSEEK_API_KEY=\n", "DEEPSEEK_API_KEY=kept-value\n")
     path.write_text(edited, encoding="utf-8")
-    create_skill({"name": "external-skill", "description": "测试环境变量追加",
-                  "instructions": "通过 ${NEW_SKILL_API_KEY} 调用服务。"}, load_config(home))
+    asyncio.run(invoke_skill_tool("skill_create", {"name": "external-skill", "description": "测试环境变量追加",
+                                                   "instructions": "通过 ${NEW_SKILL_API_KEY} 调用服务。"}, load_config(home)))
     appended = path.read_text(encoding="utf-8")
     assert appended.startswith(edited)
     assert appended.count("NEW_SKILL_API_KEY=") == 1

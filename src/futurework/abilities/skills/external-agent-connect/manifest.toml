@@ -1,0 +1,22 @@
+# 配置驱动地注册外部 Agent；写入前必须审批。
+schema_version = 1
+id = "external-agent-connect"
+version = "0.0.1"
+kind = "skill"
+enabled = true
+
+[[tools]]
+name = "register_external_agent"
+description = "Create one external Agent friend and backend profile from reviewed CLI/process/HTTP configuration; requires approval and restart."
+script = "register.py"
+function = "run"
+required = ["friend", "backend"]
+approval_required = true
+output_format = "json"
+required_output = ["id", "name", "profile", "friend_path", "backend_path", "restart_required"]
+
+[tools.properties.friend]
+type = "object"
+
+[tools.properties.backend]
+type = "object"

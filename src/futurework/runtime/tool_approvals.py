@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from futurework.contexts.types import ScopeKey
 from futurework.database import utc_now
+from futurework.extension_system.skill_tools import SKILL_TOOLS
 
 
 class ToolApprovalStore:
@@ -73,6 +74,13 @@ class ToolApprovalStore:
 
     def still_granted(self, agent_id: str, tool_name: str) -> bool:
         """Recheck the current Agent grant after a potentially long approval wait."""
+        skill_tool = SKILL_TOOLS.get(tool_name)
+        if skill_tool:
+            selected = skill_tool["skill"] in self.config["agent_extensions"].get(agent_id, {}).get("skills", [])
+            if agent_id == "assistant":
+                return selected
+            agent = self.database.agent(agent_id)
+            return bool(selected and agent and agent["status"] == "active")
         if tool_name == "workflow_run":
             return bool(self.config["agent_extensions"].get(agent_id, {}).get("workflows"))
         if agent_id == "assistant":

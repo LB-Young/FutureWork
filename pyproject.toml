@@ -23,7 +23,7 @@ include-package-data = false
 where = ["src"]
 
 [tool.setuptools.package-data]
-futurework = ["**/*.toml", "**/SKILL.md", "defaults/prompts/*.md", "defaults/prompts/agents/*.md", "web/*.html", "web/*.css", "web/*.js", "web/*.json", "web/docs/*.md"]
+futurework = ["**/*.toml", "**/SKILL.md", "abilities/skills/*/scripts/*.py", "abilities/skills/*/references/*.md", "defaults/prompts/*.md", "defaults/prompts/agents/*.md", "web/*.html", "web/*.css", "web/*.js", "web/*.json", "web/docs/*.md"]
 
 [tool.setuptools.exclude-package-data]
 futurework = ["**/README.md", "**/readme.md"]

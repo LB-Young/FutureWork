@@ -4,3 +4,22 @@ id = "skill-creator"
 version = "0.0.1"
 kind = "skill"
 enabled = true
+
+[[tools]]
+name = "skill_create"
+description = "Create a reusable Skill in the user's abilities directory after approval."
+script = "create.py"
+function = "run"
+required = ["name", "description", "instructions"]
+approval_required = true
+output_format = "json"
+required_output = ["id", "path", "enabled_for_agents"]
+
+[tools.properties.name]
+type = "string"
+
+[tools.properties.description]
+type = "string"
+
+[tools.properties.instructions]
+type = "string"

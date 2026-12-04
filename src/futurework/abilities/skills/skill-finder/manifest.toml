@@ -1,0 +1,22 @@
+# Skill 搜索与比较的方法说明；执行由 skill_find 工具提供。
+schema_version = 1
+id = "skill-finder"
+version = "0.0.1"
+kind = "skill"
+enabled = true
+
+[[tools]]
+name = "skill_find"
+description = "Search skills.sh, SkillsMP and ClawHub; report candidates and source errors."
+script = "search.py"
+function = "find"
+required = ["query"]
+retry_safe = true
+output_format = "json"
+required_output = ["query", "sources_checked", "source_errors", "candidates", "recommended"]
+
+[tools.properties.query]
+type = "string"
+
+[tools.properties.limit]
+type = "integer"

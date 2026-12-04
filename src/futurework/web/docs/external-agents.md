@@ -1,6 +1,6 @@
 # 外部 Agent 好友
 
-FutureWork 可以把已经独立运行的 Agent 程序接为好友。外接 Agent 自己管理模型、工具和 Skill；FutureWork 负责给它发送当前会话的任务与有限历史，展示结果，并在支持的协议下转发审批。Codex、OpenClaw 和 Claude Code 随初始化安装为配置示例，但实际可用性取决于本机程序和账户。
+FutureWork 可以把已经独立运行的 Agent 程序接为好友。外接 Agent 自己管理模型、工具和 Skill；FutureWork 负责给它发送当前会话的任务与有限历史，展示结果，并在支持的协议下转发审批。Codex、OpenClaw 和 Claude Code 随初始化安装为配置示例，但实际可用性取决于本机程序和账户。内置好友“小桥”负责调查新程序的实际调用协议，并可经审批写入新的好友 TOML 与后端 profile；她的 `external-agent-discovery` 和 `external-agent-connect` Skill 各自保存流程、参考资料和脚本。写入配置后仍需重启服务，再检查健康状态并完成一轮真实任务。
 
 ## 选择接入方式
 

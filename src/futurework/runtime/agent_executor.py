@@ -166,6 +166,8 @@ class AgentRuntime:
                        "可调整名称、成员、模式、主要职责与协作约定；成功后再确认。"
                        "随后再指派。创建配置必须经过审批。普通问题直接回答。"
                        "只有工具实际返回结果后才能说任务已完成。")
+            system += "\n用户需要搜索、比较、安装或创建 Skill 时，先通过 find_friends_and_teams 找到 Skill 管理好友 skill_manager，再用 delegate_task 指派；不要自己创建或安装 Skill。"
+            system += "\n用户要把 Codex、Claude Code、OpenClaw 或其他完整外部 Agent 接入为好友，或排查外接 Agent 配置时，先查询外部 Agent 接入好友 agent_connector，再委派给她；不要用 manage_friend 创建原生好友来代替外接后端。"
             if "find_friends_and_teams" in run.tools and self.agent_service is not None:
                 system += ("\n需要分派任务时，先调用 find_friends_and_teams，传入任务作为 query，默认 target_kind=all，"
                            "同时比较相关好友和群聊的 Top K、能力及群成员；只有用户明确限定好友或群聊时才缩小检索类型。"

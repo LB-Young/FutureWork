@@ -1,0 +1,34 @@
+# 外部 Agent 接入调查：只读现有 profile、可执行路径和接入经验。
+schema_version = 1
+id = "external-agent-discovery"
+version = "0.0.1"
+kind = "skill"
+enabled = true
+
+[[tools]]
+name = "inspect_agent_connection"
+description = "Inspect existing external Agent profiles, installed executables and a selected integration reference; does not execute the target Agent."
+script = "inspect.py"
+function = "run"
+required = []
+retry_safe = true
+output_format = "json"
+required_output = ["profiles", "friends", "reference"]
+
+[tools.properties.topic]
+type = "string"
+enum = ["general", "codex", "claude_code", "openclaw"]
+
+[[tools]]
+name = "check_agent_connection"
+description = "Run the configured external Agent's health check after approval; it does not verify a real task turn."
+script = "health.py"
+function = "run"
+required = ["agent_id"]
+approval_required = true
+timeout_seconds = 30
+output_format = "json"
+required_output = ["agent_id", "ok", "turn_probed"]
+
+[tools.properties.agent_id]
+type = "string"

@@ -15,6 +15,7 @@ import httpx
 from futurework.contexts.store import MemoryStore
 from futurework.contexts.types import ScopeKey
 from futurework.runtime.tool_dispatch import REPLAY_SAFE_TOOLS, SCHEMAS, ToolRegistry, ToolResult
+from futurework.extension_system.skill_tools import SKILL_TOOLS
 
 
 JSON_OUTPUTS = {"delegate_task": dict, "manage_running_tasks": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
@@ -26,6 +27,9 @@ JSON_REQUIRED = {"delegate_task": {"task_id", "status"},
                  "find_friends_and_teams": {"assistant", "friends", "teams", "matches", "query", "target_kind"},
                  "search_memory": {"tier", "scope", "matches"},
                  "manage_plan": set(), "workflow_run": {"run_id", "workflow_id", "status", "steps"}}
+JSON_OUTPUTS.update({name: dict for name, item in SKILL_TOOLS.items() if item.get("output_format") == "json"})
+JSON_REQUIRED.update({name: set(item.get("required_output", [])) for name, item in SKILL_TOOLS.items()
+                      if item.get("output_format") == "json"})
 
 
 class OutputValidationError(ValueError):
@@ -174,7 +178,8 @@ class ToolExecutionLayer:
             result = ToolResult(f"tool call denied: {type(error).__name__}", False, "invalid_input" if not isinstance(error, PermissionError) else "denied")
             self._audit(call, "deny", result, int((perf_counter() - started) * 1000), error=error)
             return result
-        requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team", "workflow_run"})
+        requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team", "workflow_run"}
+                            or SKILL_TOOLS.get(call.name, {}).get("approval_required", False))
                            and call.name in self.policy["require_approval_for"]
                            and not (call.name == "manage_schedule" and call.arguments["operation"] == "list"))
         if requires_review:
@@ -206,8 +211,9 @@ class ToolExecutionLayer:
             try:
                 output = await asyncio.wait_for(
                     self.registry.execute(call.name, call.arguments, raise_errors=True),
-                    timeout=self.policy["delegation_timeout_seconds"] if call.name in {"delegate_task", "workflow_run"}
-                    else self.policy["call_timeout_seconds"])
+                    timeout=(SKILL_TOOLS.get(call.name, {}).get("timeout_seconds")
+                             or (self.policy["delegation_timeout_seconds"] if call.name in {"delegate_task", "workflow_run"}
+                                 else self.policy["call_timeout_seconds"])))
                 result = self._validate_output(call, output)
                 result = ToolResult(result.content, result.success, result.error_code,
                                     attempts, approval_id)

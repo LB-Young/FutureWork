@@ -12,6 +12,7 @@ from futurework.home import ensure_home
 import futurework.home as home_module
 from futurework.runtime.tool_dispatch import ToolRegistry
 from futurework.runtime.agent_executor import AgentRuntime
+from futurework.runtime.run_spec import AgentRun
 from futurework.integrations.model_gateway.types import ModelResult
 from futurework.algorithm import TaskPlanner
 from futurework.api.app import create_app
@@ -22,20 +23,25 @@ from futurework.runtime.tool_dispatch import SCHEMAS
 def test_new_home_installs_multimedia_and_user_ability_directories(tmp_path):
     home = ensure_home(tmp_path / "home")
     config = load_config(home)
-    assert {item["id"] for item in config["agents"]["seed"]} == {"image", "video", "codex", "openclaw", "claude_code"}
+    assert {item["id"] for item in config["agents"]["seed"]} == {"image", "video", "codex", "openclaw", "claude_code", "skill_manager", "agent_connector"}
     assert {path.stem for path in (home / "agents").glob("*.toml")} == {"assistant"}
-    assert {path.stem for path in (home / "abilities" / "friends").glob("*.toml")} == {"image", "video", "codex", "openclaw", "claude_code"}
+    assert {path.stem for path in (home / "abilities" / "friends").glob("*.toml")} == {"image", "video", "codex", "openclaw", "claude_code", "skill_manager", "agent_connector"}
     assert {path.stem for path in (home / "abilities" / "teams").glob("*.toml")} == {"multimedia"}
     assert not (home / "teams").exists()
     bootstrap = TestClient(create_app(home)).get("/api/v1/bootstrap").json()
-    assert {agent["name"] for agent in bootstrap["agents"]} == {"小T", "小V", "Codex", "OpenClaw", "Claude Code"}
+    assert {agent["name"] for agent in bootstrap["agents"]} == {"小T", "小V", "Codex", "OpenClaw", "Claude Code", "小技", "小桥"}
     assert [group["name"] for group in bootstrap["groups"]] == ["媒体群"]
     skill_root = files("futurework").joinpath("abilities", "skills")
-    assert {path.name for path in skill_root.iterdir() if path.joinpath("SKILL.md").is_file()} == {"skill-creator", "dynamic_plan"}
+    assert {path.name for path in skill_root.iterdir() if path.joinpath("SKILL.md").is_file()} == {"skill-creator", "dynamic_plan", "skill-finder", "skill-install", "external-agent-discovery", "external-agent-connect"}
     assert (home / "user.md").read_text(encoding="utf-8") == ""
     for name in ("tools", "skills", "mcp", "workflows", "friends", "teams"):
         assert (home / "abilities" / name).is_dir()
-    assert {"skill-creator", "dynamic_plan"}.issubset(config["agent_extensions"]["assistant"]["skills"])
+    assert config["agent_extensions"]["assistant"]["skills"] == ["dynamic_plan"]
+    assert set(config["agent_extensions"]["skill_manager"]["skills"]) == {"skill-creator", "skill-finder", "skill-install"}
+    manager = next(item for item in config["agents"]["seed"] if item["id"] == "skill_manager")
+    assert manager["tools"] == ["load_skill"]
+    assert {"skill_create", "skill_find", "skill_install"}.issubset(
+        AgentRun.from_records(manager, [], config).tools)
     agents = [{**item, "status": "active"} for item in config["agents"]["seed"]]
     assert any(item.agent_id == "image" for item in TaskPlanner(config).assign_steps("生成图片", agents))
     assert any(item.agent_id == "video" for item in TaskPlanner(config).assign_steps("生成视频", agents))
@@ -182,7 +188,7 @@ def test_user_friend_definition_and_profile_are_loaded(tmp_path):
     assert "助手" in store.prompt_context(ScopeKey("agent", "helper"), "helper")
 
 
-def test_every_agent_sees_user_profile_and_assistant_gets_skill_creator(tmp_path):
+def test_every_agent_sees_user_profile_and_skill_manager_gets_creator(tmp_path):
     home = ensure_home(tmp_path / "home")
     (home / "user.md").write_text("- 偏好：中文简答\n", encoding="utf-8")
     config = load_config(home)
@@ -193,24 +199,29 @@ def test_every_agent_sees_user_profile_and_assistant_gets_skill_creator(tmp_path
 
         async def generate(self, request):
             assert "中文简答" in request.messages[0]["content"]
-            if "小未" in request.messages[0]["content"]:
+            if "你的名字是小技" in request.messages[0]["content"]:
                 assert "创建 FutureWork Skill" in request.messages[0]["content"]
                 assert "当前团队 Agent 好友" not in request.messages[0]["content"]
-                assert "manage_plan" in {item["function"]["name"] for item in request.tools}
                 assert "skill_create" in {item["function"]["name"] for item in request.tools}
+                assert "skill_find" in {item["function"]["name"] for item in request.tools}
+            else:
+                assert "skill_create" not in {item["function"]["name"] for item in request.tools}
             return ModelResult(text="完成")
 
     runtime = AgentRuntime(config, model_gateway=Gateway())
-    for item_id in ("assistant", "image"):
-        agent = {"id": item_id, "name": "小未" if item_id == "assistant" else "小T",
+    for item_id in ("assistant", "image", "skill_manager"):
+        agent = {"id": item_id, "name": {"assistant": "小未", "image": "小T", "skill_manager": "小技"}[item_id],
                  "role": "助理", "model": "default_fast",
-                 "tools": config["assistant"]["tools"] if item_id == "assistant" else []}
+                 "tools": config["assistant"]["tools"] if item_id == "assistant" else
+                 ["skill_find", "skill_install", "skill_create"] if item_id == "skill_manager" else []}
         assert asyncio.run(runtime.respond(agent, [{"from": "me", "text": "你好"}])) == "完成"
 
 
-def test_skill_creation_request_runs_in_assistant_scope(tmp_path):
-    """XiaoWei owns both Skill creation and deliberate task delegation."""
+def test_skill_creation_request_runs_in_manager_scope(tmp_path):
+    """XiaoWei delegates Skill work to the dedicated friend."""
     config = load_config(ensure_home(tmp_path / "home"))
-    assert "skill_create" in config["assistant"]["tools"]
+    assert "skill_create" not in config["assistant"]["tools"]
+    manager = next(item for item in config["agents"]["seed"] if item["id"] == "skill_manager")
+    assert "skill_create" in AgentRun.from_records(manager, [], config).tools
     assert "delegate_task" in config["assistant"]["tools"]
     assert "delegate_task" in SCHEMAS

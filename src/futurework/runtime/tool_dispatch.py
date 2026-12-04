@@ -29,7 +29,7 @@ from futurework.abilities.tools.manage_plan import handler as manage_plan_handle
 from futurework.abilities.tools.read_file import handler as read_handler
 from futurework.abilities.tools.manage_schedule import handler as manage_schedule_handler
 from futurework.abilities.tools.load_skill import handler as skill_handler
-from futurework.abilities.tools.skill_create import handler as skill_create_handler
+from futurework.extension_system.skill_tools import SKILL_TOOLS, invoke_skill_tool
 from futurework.abilities.tools.save_webpage_as_markdown import handler as save_webpage_as_markdown_handler
 from futurework.abilities.tools.update_user_profile import handler as profile_handler
 from futurework.abilities.tools.fetch_webpage import handler as fetch_webpage_handler
@@ -75,9 +75,6 @@ SCHEMAS = {
                        "without query, list all. XiaoWei's personal conversation only.",
                        {"query": {"type": "string"}, "top_k": {"type": "integer"},
                         "target_kind": {"type": "string", "enum": ["all", FRIEND, TEAM]}}, []),
-    "skill_create": ("Create a reusable Skill in the user's abilities directory; requires approval.",
-                     {"name": {"type": "string"}, "description": {"type": "string"},
-                      "instructions": {"type": "string"}}, ["name", "description", "instructions"]),
     "video_analyze": ("Analyze sampled frames of a workspace video with the vision model.",
                       {"source": {"type": "string"}, "prompt": {"type": "string"}}, ["source"]),
     "video_edit": ("Trim and optionally resize a workspace video into an MP4 file.",
@@ -135,9 +132,15 @@ SCHEMAS = {
               "timeout": {"type": "integer"}}, ["command"]),
 }
 
+if set(SCHEMAS) & set(SKILL_TOOLS):
+    raise ValueError("Skill tool name conflicts with a built-in tool")
+SCHEMAS.update({name: (item["description"], item["properties"], item["required"])
+                for name, item in SKILL_TOOLS.items()})
+
 PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams", "workflow_run"})
 REPLAY_SAFE_TOOLS = frozenset({"calculator", "read_file", "find_files", "search_file_contents",
-                               "search_memory", "load_skill", "fetch_webpage", "manage_schedule", "find_friends_and_teams"})
+                               "search_memory", "load_skill", "fetch_webpage", "manage_schedule", "find_friends_and_teams"}
+                              | {name for name, item in SKILL_TOOLS.items() if item.get("retry_safe")})
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +202,9 @@ class ToolRegistry:
             return ToolResult("tool belongs to another Agent", False)
         if request.name not in SCHEMAS or request.name not in self.grants:
             return ToolResult("tool is not granted", False)
+        skill_tool = SKILL_TOOLS.get(request.name)
+        if skill_tool and skill_tool["skill"] not in self.config["agent_extensions"].get(self.agent_id, {}).get("skills", []):
+            return ToolResult("Skill is not enabled for this Agent", False)
         if not isinstance(request.arguments, dict):
             return ToolResult("invalid tool arguments", False)
         return None
@@ -221,8 +227,6 @@ class ToolRegistry:
                 content = handler.run(args, self.config)
             elif name == "load_skill":
                 content = skill_handler.run(args, self.config, self.agent_id)
-            elif name == "skill_create":
-                content = skill_create_handler.run(args, self.config)
             else:
                 return ToolResult("tool requires asynchronous dispatch", False)
             # The execution layer needs the raw handler result for its private trace.
@@ -288,6 +292,8 @@ class ToolRegistry:
                 content = manage_schedule_handler.run(arguments, self.config)
             elif name == "fetch_webpage":
                 content = await fetch_webpage_handler.run(arguments, self.config)
+            elif name in SKILL_TOOLS:
+                content = await invoke_skill_tool(name, arguments, self.config)
             elif name == "generate_or_edit_media":
                 content = await media_handler.run(arguments, self.config)
             elif name == "image_analyze":

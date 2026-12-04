@@ -1,0 +1,24 @@
+# Skill 安装的方法说明；执行由 skill_install 工具提供。
+schema_version = 1
+id = "skill-install"
+version = "0.0.1"
+kind = "skill"
+enabled = true
+
+[[tools]]
+name = "skill_install"
+description = "Install a selected Skill from skills.sh, SkillsMP or ClawHub after approval; never auto-enable."
+script = "install.py"
+function = "install"
+required = ["source", "identifier"]
+approval_required = true
+timeout_seconds = 120
+output_format = "json"
+required_output = ["id", "path", "source", "identifier", "files", "enabled_for_agents"]
+
+[tools.properties.source]
+type = "string"
+enum = ["skills.sh", "skillsmp", "clawhub"]
+
+[tools.properties.identifier]
+type = "string"

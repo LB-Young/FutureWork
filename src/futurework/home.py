@@ -230,9 +230,17 @@ def ensure_home(override: str | Path | None = None) -> Path:
     if assistant_file.is_file():
         assistant_doc = tomlkit.parse(assistant_file.read_text(encoding="utf-8"))
         tools = list(assistant_doc.get("tools", []))
+        # Skill creation now belongs to the dedicated built-in friend.
+        if "skill_create" in tools:
+            assistant_doc["tools"] = [name for name in tools if name != "skill_create"]
+            tools = list(assistant_doc["tools"])
+        extensions = assistant_doc.get("extensions", {})
+        if "skill-creator" in extensions.get("skills", []):
+            extensions["skills"] = [name for name in extensions["skills"] if name != "skill-creator"]
         if any(name not in tools for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams")):
             tools.extend(name for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams") if name not in tools)
             assistant_doc["tools"] = tools
+        if assistant_doc.as_string() != assistant_file.read_text(encoding="utf-8"):
             from futurework.abilities.tools.management import atomic_text
             atomic_text(assistant_file, tomlkit.dumps(assistant_doc))
     user_profile = home / "user.md"

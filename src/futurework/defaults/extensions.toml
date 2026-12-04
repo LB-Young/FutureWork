@@ -10,6 +10,14 @@ max_name_chars = 64
 max_description_chars = 500
 max_instructions_chars = 10000
 
+[skill_marketplace]
+timeout_seconds = 15
+max_query_chars = 200
+search_per_source = 5
+max_download_bytes = 2000000
+max_file_bytes = 500000
+max_files = 40
+
 [workflow]
 max_steps = 12
 max_input_chars = 4000

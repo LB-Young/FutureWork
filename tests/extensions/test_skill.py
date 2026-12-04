@@ -36,11 +36,11 @@ def test_user_skill_is_scoped_to_enabled_agent(tmp_path, monkeypatch):
     assert "先列出证据" not in prompts[1]
 
 
-def test_assistant_creates_only_user_owned_skill(tmp_path):
+def test_skill_manager_creates_only_user_owned_skill(tmp_path):
     """The meta Skill's tool creates a valid package and refuses overwrite."""
     home = ensure_home(tmp_path / "home")
     config = load_config(home)
-    registry = ToolRegistry("assistant", ["skill_create"], config, scope=ScopeKey("assistant", "assistant"))
+    registry = ToolRegistry("skill_manager", ["skill_create"], config, scope=ScopeKey("agent", "skill_manager"))
     args = {"name": "market-review", "description": "用户要求反复审查市场报告时使用；普通问答不使用。",
             "instructions": "# 市场报告审查\n\n1. 收集报告。\n2. 核查来源。\n3. 写出结论与验收证据。"}
     result = asyncio.run(registry.execute("skill_create", args))

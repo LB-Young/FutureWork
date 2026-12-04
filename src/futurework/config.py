@@ -7,6 +7,7 @@ import tomllib
 
 from futurework.config_store.loader import load_user_config
 from futurework.runtime.tool_dispatch import PUBLIC_TOOLS, REPLAY_SAFE_TOOLS, SCHEMAS
+from futurework.extension_system.skill_tools import SKILL_TOOLS
 from futurework.kinds import ASSISTANT
 
 
@@ -81,6 +82,13 @@ def load_config(home: Path) -> dict:
         extension_defaults = tomllib.load(source)
     config["skill_creator"] = _merge(extension_defaults["skill_creator"],
                                     raw["settings"]["extensions"].get("skill_creator", {}))
+    config["skill_marketplace"] = _merge(extension_defaults["skill_marketplace"],
+                                          raw["settings"]["extensions"].get("skill_marketplace", {}))
+    marketplace = config["skill_marketplace"]
+    if any(type(marketplace.get(key)) is not int or marketplace[key] <= 0 for key in
+           ("timeout_seconds", "max_query_chars", "search_per_source", "max_download_bytes", "max_file_bytes", "max_files")) or \
+       marketplace["max_file_bytes"] > marketplace["max_download_bytes"]:
+        raise ValueError("extensions.toml Skill marketplace settings are invalid")
     if any(type(config["skill_creator"].get(name)) is not int or config["skill_creator"][name] <= 0 for name in
            ("max_name_chars", "max_description_chars", "max_instructions_chars")):
         raise ValueError("extensions.toml Skill creator limits must be positive integers")
@@ -99,7 +107,10 @@ def load_config(home: Path) -> dict:
     config["tool_execution"] = _merge(tool_defaults["execution"], raw["settings"]["tools"].get("execution", {}))
     policy = config["tool_execution"]
     policy["require_approval_for"] = list(dict.fromkeys(
-        [*policy["require_approval_for"], "manage_friend", "manage_team", "workflow_run"]))
+        [*policy["require_approval_for"], "manage_friend", "manage_team", "workflow_run",
+         *(name for name, item in SKILL_TOOLS.items() if item.get("approval_required"))]))
+    policy["retry_read_tools"] = list(dict.fromkeys(
+        [*policy["retry_read_tools"], *(name for name, item in SKILL_TOOLS.items() if item.get("retry_safe"))]))
     if any(type(policy[key]) is not int or policy[key] < 1 for key in ("max_attempts", "max_input_chars", "max_output_chars")):
         raise ValueError("invalid tool execution integer limit")
     if any(type(policy[key]) not in (int, float) or policy[key] <= 0 for key in
