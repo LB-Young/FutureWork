@@ -5,3 +5,14 @@
 .delivery-error{margin-top:10px;font-size:11px;color:#a15e3c}.delivery-error button{border:0;background:transparent;color:#a15e3c;text-decoration:underline;font-weight:700;padding:0 0 0 6px}
 .message-row.mine > div{width:max-content;max-width:78%;min-width:0}
 .message-row.mine .bubble{max-width:100%;overflow-wrap:anywhere}
+.capability-section{margin-top:11px;border:1px solid #e5ede7;border-radius:10px;overflow:hidden}
+.form-section:not(.capability-section)+.capability-section{margin-top:25px}
+.capability-section summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 15px;cursor:pointer;color:#243037;font-size:13px;font-weight:700;list-style:none}
+.capability-section summary::-webkit-details-marker{display:none}
+.capability-section summary:hover{background:#f5faf6}
+.capability-section summary:focus-visible{outline:2px solid #1f9e88;outline-offset:-3px}
+.capability-chevron{width:8px;height:8px;flex:none;border-right:2px solid #789389;border-bottom:2px solid #789389;transform:rotate(45deg);transition:transform .2s}
+.capability-section[open] .capability-chevron{transform:rotate(225deg)}
+.capability-section[open] summary{border-bottom:1px solid #edf1ed}
+.capability-section p{margin:13px 15px 5px}
+.capability-section>div{padding:0 15px 12px}

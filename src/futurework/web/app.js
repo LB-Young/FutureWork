@@ -218,6 +218,7 @@ function openSettings() {
   const agent = selected === 'assistant' ? bootstrap.assistant : agents.find((item) => item.id === selected);
   if (!agent) return;
   settingsAgent = agent;
+  $('#settingsDrawer').querySelectorAll('.capability-section').forEach((section) => { section.open = false; });
   const external = agent.execution_kind && agent.execution_kind !== 'native';
   $('#settingsDrawer').querySelectorAll('.form-section, #saveSettings').forEach((element) => { element.hidden = external; });
   let note = $('#externalConnectionNote');
