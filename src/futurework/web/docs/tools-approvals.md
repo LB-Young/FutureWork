@@ -25,7 +25,7 @@ FutureWork 在 Agent 执行工具前检查身份、会话作用域、工具授�
 | `mcp_list`、`mcp_call` | 列出并调用已启用的 MCP 服务工具 | MCP 调用需要授权和审批 |
 | `bash` | 在工作区执行命令 | 需明确启用；没有操作系统级沙箱 |
 
-`find_friends_and_teams` 不传参数时列出当前好友和群聊；带 `query`、`target_kind`、`top_k` 时返回相关候选及分数。分数来自本地文本检索，不等于可执行性或权限保证。`manage_plan` 使用 `operation=update` 改计划、`operation=check` 验收步骤；`manage_schedule` 使用 `operation=create` 创建、`operation=list` 查询。
+`find_friends_and_teams` 不传参数时列出当前好友和群聊；带 `query`、`target_kind`、`top_k` 时返回相关候选及分数。分数来自本地文本检索，不等于可执行性或权限保证。`manage_plan` 使用 `operation=update` 改计划、`operation=check` 验收步骤；`manage_schedule` 使用 `operation=create` 创建、`operation=list` 查询。创建时可同时传 `target_kind` 与 `target_id` 指定小未、好友或群聊；省略时使用当前对话。跨对话指定目标仅小未私聊可用。触发后直接进入目标对话，群聊按自身模式执行。计划保存在 `~/.FutureWork/data/schedules/<计划ID>.json`，已有计划缺少目标字段时仍投递小未。
 
 ## 授权与审批
 

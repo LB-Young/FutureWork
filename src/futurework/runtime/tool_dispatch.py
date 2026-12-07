@@ -118,10 +118,15 @@ SCHEMAS = {
                      "steps": {"type": "array", "items": {"type": "object"}},
                      "reason": {"type": "string"}, "step_id": {"type": "string"},
                      "passed": {"type": "boolean"}, "evidence": {"type": "string"}}, ["operation"]),
-    "manage_schedule": ("Create a future assistant request (operation=create, prompt, run_at, optional interval_seconds) or list saved schedules (operation=list). Creation may require approval; listing does not.",
+    "manage_schedule": ("Create a future request for this conversation (operation=create, prompt, timezone-aware run_at, optional interval_seconds). "
+                        "XiaoWei may set target_kind and target_id together to deliver directly to an active friend or Team; "
+                        "look up the exact ID with find_friends_and_teams first. On execution the target runs in its own chat, without XiaoWei delegation. "
+                        "Use operation=list to inspect saved schedules. Creation may require approval; listing does not.",
                         {"operation": {"type": "string", "enum": ["create", "list"]},
                          "prompt": {"type": "string"}, "run_at": {"type": "string"},
-                         "interval_seconds": {"type": "integer"}}, ["operation"]),
+                         "interval_seconds": {"type": "integer"},
+                         "target_kind": {"type": "string", "enum": [ASSISTANT, FRIEND, TEAM]},
+                         "target_id": {"type": "string"}}, ["operation"]),
     "fetch_webpage": ("Fetch public web page text.",
                   {"url": {"type": "string"}, "max_length": {"type": "integer"}}, ["url"]),
     "save_webpage_as_markdown": ("Fetch a public page and save readable Markdown in the workspace.",
@@ -289,7 +294,8 @@ class ToolRegistry:
             elif name == "manage_schedule":
                 if self.scope is None:
                     return ToolResult("schedule scope is unavailable", False)
-                content = manage_schedule_handler.run(arguments, self.config)
+                content = manage_schedule_handler.run(arguments, self.config, self.scope,
+                                                      self.agent_service, self.group_service)
             elif name == "fetch_webpage":
                 content = await fetch_webpage_handler.run(arguments, self.config)
             elif name in SKILL_TOOLS:

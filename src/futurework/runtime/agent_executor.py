@@ -174,6 +174,10 @@ class AgentRuntime:
                            "结合需求选定一个固定目标，再用 delegate_task 的 target_kind 与 target_id 指派。"
                            "检索分数只用于候选排序，不能代替你判断目标是否真能执行。"
                            "需要列出所有好友或群聊时，调用不带 query 的 find_friends_and_teams；不要根据旧记忆猜测名单。")
+            if "manage_schedule" in run.tools:
+                system += ("\n用户指定定时任务由好友或群聊执行时，先用 find_friends_and_teams 核对目标 ID，"
+                           "再调用 manage_schedule 的 create，明确传入 target_kind 和 target_id。"
+                           "定时触发后会直接进入目标会话，不需要先委派给你。")
             available_skills = sorted({*self.config["assistant"].get("extensions", {}).get("skills", []),
                                        *(item.rsplit("/", 2)[-2] for item in
                                          self.config.get("installed_extensions", {}).get("skills", []))})

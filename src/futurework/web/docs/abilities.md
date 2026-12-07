@@ -27,7 +27,7 @@ mcp = ["服务ID"]
 
 ## 定时任务与用户画像
 
-`manage_schedule` 可创建带时区运行时间的任务，或查询已保存计划；服务停止期间不会执行，到下次启动时处理逾期任务。`~/.FutureWork/user.md` 初始为空，最多 500 字。Agent 可以通过 `update_user_profile` 记录用户明确表达的长期习惯与偏好，所有 Agent 会在运行时读取它。画像字数上限由 `context.toml` 控制。
+`manage_schedule` 可创建带时区运行时间的任务，或查询已保存计划。默认投递到创建计划时所在的对话：小未私聊、好友私聊或群聊。小未也可以先用 `find_friends_and_teams` 查询准确 ID，再在创建时同时指定 `target_kind`（`assistant`、`agent` 或 `group`）和 `target_id`，把任务直接投给好友或群聊。到点后任务进入该目标的对话及对应 Runtime；群聊沿用自身的 Swarm 或中控模式，不会先绕到小未私聊。给原生好友使用定时工具时需在其配置中授权 `manage_schedule`；创建仍按工具策略审批。旧计划没有目标字段时继续投递小未。服务停止期间不会执行，到下次启动时处理逾期任务。当前重复任务使用固定秒数间隔，尚不支持按时区计算日历日或自动替换提示词中的日期。`~/.FutureWork/user.md` 初始为空，最多 500 字。Agent 可以通过 `update_user_profile` 记录用户明确表达的长期习惯与偏好，所有 Agent 会在运行时读取它。画像字数上限由 `context.toml` 控制。
 
 ## 图片与视频
 

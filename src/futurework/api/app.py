@@ -92,6 +92,34 @@ class WorkflowInput(BaseModel):
     input: str = Field(min_length=1)
 
 
+def scheduled_target(job: dict, database: Database, config: dict) -> dict:
+    """Resolve an active scheduled destination, including legacy assistant jobs."""
+    kind = job.get("target_kind", ASSISTANT)
+    target_id = job.get("target_id", ASSISTANT)
+    if kind == ASSISTANT and target_id == ASSISTANT:
+        return {"id": ASSISTANT, "kind": ASSISTANT, "name": config["ui"]["assistant_name"]}
+    if kind == FRIEND:
+        friend = database.agent(target_id)
+        if friend and friend["status"] == "active":
+            return {**friend, "kind": FRIEND}
+    if kind == TEAM:
+        group = database.group(target_id)
+        if group and group["status"] == "active":
+            return {**group, "kind": TEAM}
+    raise ValueError("scheduled destination is unavailable")
+
+
+async def dispatch_scheduled_request(job: dict, database: Database, config: dict,
+                                     task_runtime: TaskRuntime) -> None:
+    """Submit a due job to its selected Agent or Team runtime."""
+    target = scheduled_target(job, database, config)
+    params = RunParams.from_platform("schedule", target, job["prompt"],
+                                     f"schedule:{job['id']}:{job['last_run_at']}")
+    result = await task_runtime.handle(params)
+    if result.status == "failed":
+        raise RuntimeError("scheduled request failed")
+
+
 def create_app(home: str | Path | None = None, db_path: str | Path | None = None,
                *, include_web: bool = True, source: str = "web") -> FastAPI:
     user_home = ensure_home(home)
@@ -190,9 +218,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     scheduler = ScheduleStore(user_home, config["schedule"])
 
     async def scheduled_request(job: dict) -> None:
-        target = {"id": ASSISTANT, "kind": ASSISTANT, "name": config["ui"]["assistant_name"]}
-        params = RunParams.from_http(target, job["prompt"], f"schedule:{job['id']}:{job['last_run_at']}")
-        await task_runtime.handle(params)
+        await dispatch_scheduled_request(job, database, config, task_runtime)
 
     async def schedule_loop() -> None:
         while True:

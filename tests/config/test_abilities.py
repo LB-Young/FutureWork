@@ -1,6 +1,7 @@
 """Verify minimal defaults, Skill creation, user profile, plans, and schedules."""
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 
@@ -131,6 +132,7 @@ def test_schedule_persists_and_dispatches_once(tmp_path):
     due = (datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat()
     job = store.create("提醒我整理日报", due)
     assert store.list()[0]["id"] == job["id"]
+    assert (job["target_kind"], job["target_id"]) == ("assistant", "assistant")
     config = load_config(home)
     registry = ToolRegistry("assistant", ["manage_schedule"], config, scope=ScopeKey("assistant", "assistant"))
     assert job["id"] in asyncio.run(registry.execute("manage_schedule", {"operation": "list"})).content
@@ -145,6 +147,24 @@ def test_schedule_persists_and_dispatches_once(tmp_path):
     assert asyncio.run(store.run_due(dispatch)) == 1
     assert asyncio.run(store.run_due(dispatch)) == 0
     assert seen == ["提醒我整理日报"]
+
+
+def test_schedule_destinations_and_legacy_plan(tmp_path):
+    home = ensure_home(tmp_path / "home")
+    store = ScheduleStore(home, load_config(home)["schedule"])
+    due = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    friend = store.create("检查论文", due, target_kind="agent", target_id="image")
+    group = store.create("团队总结", due, target_kind="group", target_id="multimedia")
+    old = store.create("旧提醒", due)
+    legacy_path = store.directory / f"{old['id']}.json"
+    legacy = json.loads(legacy_path.read_text())
+    legacy.pop("target_kind")
+    legacy.pop("target_id")
+    legacy_path.write_text(json.dumps(legacy))
+    jobs = {job["id"]: job for job in store.list()}
+    assert (jobs[friend["id"]]["target_kind"], jobs[friend["id"]]["target_id"]) == ("agent", "image")
+    assert (jobs[group["id"]]["target_kind"], jobs[group["id"]]["target_id"]) == ("group", "multimedia")
+    assert (jobs[old["id"]]["target_kind"], jobs[old["id"]]["target_id"]) == ("assistant", "assistant")
 
 
 def test_existing_schedule_grants_merge_without_duplication(tmp_path):

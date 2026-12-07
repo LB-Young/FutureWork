@@ -92,7 +92,8 @@ class ToolExecutionLayer:
                 raise ValueError("schedule list takes no other arguments")
             if call.arguments["operation"] == "create" and (
                     not {"operation", "prompt", "run_at"}.issubset(keys) or
-                    keys - {"operation", "prompt", "run_at", "interval_seconds"}):
+                    keys - {"operation", "prompt", "run_at", "interval_seconds", "target_kind", "target_id"} or
+                    ("target_kind" in keys) != ("target_id" in keys)):
                 raise ValueError("schedule create requires prompt and run_at")
 
     def _validate_output(self, call: ToolCall, result: ToolResult) -> ToolResult:
@@ -119,7 +120,7 @@ class ToolExecutionLayer:
                 if call.arguments["operation"] == "list":
                     if not isinstance(parsed, list):
                         raise OutputValidationError("schedule list must return a list")
-                elif not isinstance(parsed, dict) or not {"id", "prompt", "run_at", "status"}.issubset(parsed):
+                elif not isinstance(parsed, dict) or not {"id", "prompt", "run_at", "status", "target_kind", "target_id"}.issubset(parsed):
                     raise OutputValidationError("schedule create output is missing required fields")
             if len(result.content) > self.policy["max_output_chars"]:
                 raise OutputValidationError("structured tool output exceeds configured limit")
