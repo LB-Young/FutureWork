@@ -254,7 +254,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             "ui": config["ui"], "models": config["model"]["available_models"],
             "tools": config["permissions"]["available_tools"],
             "assistant_tools": list(dict.fromkeys([*config["permissions"]["available_tools"],
-                                                     "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"])),
+                                                     "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "provision_ability", "find_friends_and_teams"])),
             "model_provider": config["model"]["provider"],
             "pending_approval_count": pending_approval_count,
             "extensions": config["installed_extensions"],

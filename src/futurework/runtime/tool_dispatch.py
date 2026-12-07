@@ -28,6 +28,8 @@ from futurework.abilities.tools.video_edit import handler as video_edit_handler
 from futurework.abilities.tools.manage_plan import handler as manage_plan_handler
 from futurework.abilities.tools.read_file import handler as read_handler
 from futurework.abilities.tools.manage_schedule import handler as manage_schedule_handler
+from futurework.abilities.tools.provision_ability import handler as provision_ability_handler
+from futurework.extension_system.user_tools import invoke_user_tool
 from futurework.abilities.tools.load_skill import handler as skill_handler
 from futurework.extension_system.skill_tools import SKILL_TOOLS, invoke_skill_tool
 from futurework.abilities.tools.save_webpage_as_markdown import handler as save_webpage_as_markdown_handler
@@ -52,7 +54,8 @@ SCHEMAS = {
     "manage_running_tasks": ("List running delegated tasks (operation=list), or stop one by exact task_id (operation=cancel). XiaoWei personal chat only. After cancellation ask the user for correction or process their new instructions as a fresh task.",
                              {"operation": {"type": "string", "enum": ["list", "cancel"]},
                               "task_id": {"type": "string"}}, ["operation"]),
-    "manage_friend": ("Create a friend (operation=create, name, role, model, tools, skills, optional workflows and mcp) or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
+    "manage_friend": ("Create a friend (operation=create, name, role, model, tools, skills, optional workflows and mcp) only after all requested abilities exist; inspect and provision missing ones first. "
+                      "Or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
                       {"operation": {"type": "string", "enum": ["create", "update"]},
                        "friend_id": {"type": "string"}, "identity": {"type": "object"},
                        "name": {"type": "string"}, "role": {"type": "string"},
@@ -62,6 +65,12 @@ SCHEMAS = {
                        "workflows": {"type": "array", "items": {"type": "string"}},
                        "mcp": {"type": "array", "items": {"type": "string"}},
                        "capabilities": {"type": "object"}}, []),
+    "provision_ability": ("Inspect installed abilities (operation=inspect), or create exactly one missing local Tool, MCP or Workflow after approval (operation=create, kind, id, spec). "
+                          "Tool spec: description, properties, required, Python script starting with a module docstring and defining run(args, config). MCP spec: command, args, env names. "
+                          "Workflow spec: steps. Never overwrite an installed ability. Only XiaoWei's personal chat may create.",
+                          {"operation": {"type": "string", "enum": ["inspect", "create"]},
+                           "kind": {"type": "string", "enum": ["tool", "mcp", "workflow"]},
+                           "id": {"type": "string"}, "spec": {"type": "object"}}, ["operation"]),
     "manage_team": ("Create a Team (operation=create, name, member_ids, mode) or update one (operation=update, team_id, changes object with optional name, member_ids, mode, purpose, collaboration_rules). Only XiaoWei's personal chat may call this tool; approval required.",
                     {"operation": {"type": "string", "enum": ["create", "update"]},
                      "team_id": {"type": "string"}, "changes": {"type": "object"},
@@ -142,7 +151,9 @@ if set(SCHEMAS) & set(SKILL_TOOLS):
 SCHEMAS.update({name: (item["description"], item["properties"], item["required"])
                 for name, item in SKILL_TOOLS.items()})
 
-PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in {"search_memory", "update_user_profile", "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams", "workflow_run"})
+PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in SKILL_TOOLS and name not in {
+    "search_memory", "update_user_profile", "delegate_task", "manage_running_tasks",
+    "manage_friend", "manage_team", "find_friends_and_teams", "provision_ability", "workflow_run"})
 REPLAY_SAFE_TOOLS = frozenset({"calculator", "read_file", "find_files", "search_file_contents",
                                "search_memory", "load_skill", "fetch_webpage", "manage_schedule", "find_friends_and_teams"}
                               | {name for name, item in SKILL_TOOLS.items() if item.get("retry_safe")})
@@ -168,11 +179,12 @@ class ToolResult:
     approval_id: str = ""
 
 
-def schemas_for(grants: list[str] | tuple[str, ...]) -> list[dict]:
+def schemas_for(grants: list[str] | tuple[str, ...], catalog: dict | None = None) -> list[dict]:
     """Expose only implemented tools explicitly granted to this Agent."""
-    return [{"type": "function", "function": {"name": name, "description": SCHEMAS[name][0],
-            "parameters": {"type": "object", "properties": SCHEMAS[name][1], "required": SCHEMAS[name][2],
-                           "additionalProperties": False}}} for name in grants if name in SCHEMAS]
+    catalog = SCHEMAS if catalog is None else catalog
+    return [{"type": "function", "function": {"name": name, "description": catalog[name][0],
+            "parameters": {"type": "object", "properties": catalog[name][1], "required": catalog[name][2],
+                           "additionalProperties": False}}} for name in grants if name in catalog]
 
 
 class ToolRegistry:
@@ -189,6 +201,9 @@ class ToolRegistry:
             intrinsic += ("search_memory",)
         self.grants = tuple(dict.fromkeys((*grants, *intrinsic))) if scope else tuple(grants)
         self.config = config
+        self.user_tools = config.get("user_tools", {})
+        self.schemas_map = {**SCHEMAS, **{name: (item["description"], item["properties"], item["required"])
+                                        for name, item in self.user_tools.items()}}
         self.delegation_service = delegation_service
         self.agent_service = agent_service
         self.group_service = group_service
@@ -199,13 +214,13 @@ class ToolRegistry:
 
     def schemas(self) -> list[dict]:
         """Expose only the tool schemas granted to this Agent."""
-        return schemas_for(self.grants)
+        return schemas_for(self.grants, self.schemas_map)
 
     def _authorized(self, request: ToolRequest) -> ToolResult | None:
         """Reject unrecognized, cross-Agent or ungranted tool calls."""
         if request.agent_id != self.agent_id:
             return ToolResult("tool belongs to another Agent", False)
-        if request.name not in SCHEMAS or request.name not in self.grants:
+        if request.name not in self.schemas_map or request.name not in self.grants:
             return ToolResult("tool is not granted", False)
         skill_tool = SKILL_TOOLS.get(request.name)
         if skill_tool and skill_tool["skill"] not in self.config["agent_extensions"].get(self.agent_id, {}).get("skills", []):
@@ -279,6 +294,10 @@ class ToolRegistry:
                     if self.group_service is None:
                         return ToolResult("team creation service is unavailable", False)
                     content = manage_team_handler.run(arguments, self.group_service)
+            elif name == "provision_ability":
+                if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT:
+                    return ToolResult("ability provisioning is available only to XiaoWei's personal conversation", False)
+                content = await provision_ability_handler.run(arguments, self.config, self.agent_service)
             elif name == "search_memory":
                 if self.memory_retriever is None or self.scope is None:
                     return ToolResult("memory search is unavailable for this run", False)
@@ -300,6 +319,8 @@ class ToolRegistry:
                 content = await fetch_webpage_handler.run(arguments, self.config)
             elif name in SKILL_TOOLS:
                 content = await invoke_skill_tool(name, arguments, self.config)
+            elif name in self.user_tools:
+                content = await invoke_user_tool(self.user_tools[name], arguments, self.config)
             elif name == "generate_or_edit_media":
                 content = await media_handler.run(arguments, self.config)
             elif name == "image_analyze":

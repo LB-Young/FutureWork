@@ -55,7 +55,7 @@ def test_existing_assistant_gets_creation_tools_without_losing_grants(tmp_path):
     path.write_text(source.replace('"manage_friend", "manage_team", ', ''), encoding="utf-8")
     ensure_home(home)
     config = load_config(home)
-    assert {"delegate_task", "manage_friend", "manage_team", "calculator"}.issubset(
+    assert {"delegate_task", "manage_friend", "manage_team", "provision_ability", "calculator"}.issubset(
         set(config["assistant"]["tools"]))
     assert {"manage_friend", "manage_team"}.issubset(
         set(config["tool_execution"]["require_approval_for"]))

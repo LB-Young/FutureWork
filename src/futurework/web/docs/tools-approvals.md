@@ -21,6 +21,7 @@ FutureWork 在 Agent 执行工具前检查身份、会话作用域、工具授�
 | `manage_plan`、`manage_schedule` | 动态计划与定时任务 | 定时任务创建需要审批 |
 | `find_friends_and_teams`、`delegate_task`、`manage_running_tasks` | 查询团队、分派与终止任务 | 仅小未个人私聊使用 |
 | `manage_friend`、`manage_team` | 创建或修改好友、群聊 | 仅小未个人私聊使用，必须审批 |
+| `provision_ability` | 列出已安装能力，或生成本地 Tool、MCP、Workflow | 创建仅小未个人私聊使用，每项单独审批；查询免审批 |
 | `image_analyze`、`video_analyze`、`generate_or_edit_media`、`video_edit` | 媒体理解、生成与本地视频编辑 | 依赖对应模型或 FFmpeg，生成与编辑可要求审批 |
 | `mcp_list`、`mcp_call` | 列出并调用已启用的 MCP 服务工具 | MCP 调用需要授权和审批 |
 | `bash` | 在工作区执行命令 | 需明确启用；没有操作系统级沙箱 |

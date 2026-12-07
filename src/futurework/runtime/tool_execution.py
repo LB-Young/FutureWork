@@ -19,6 +19,7 @@ from futurework.extension_system.skill_tools import SKILL_TOOLS
 
 
 JSON_OUTPUTS = {"delegate_task": dict, "manage_running_tasks": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
+                "provision_ability": dict,
                 "search_memory": dict, "manage_plan": dict, "workflow_run": dict,
                 "manage_schedule": (dict, list), "update_user_profile": str}
 JSON_REQUIRED = {"delegate_task": {"task_id", "status"},
@@ -65,14 +66,14 @@ class ToolExecutionLayer:
         """Validate the exact schema advertised to the model before any side effect."""
         if call.agent_id != self.registry.agent_id or call.scope != self.registry.scope:
             raise PermissionError("tool call identity or scope mismatch")
-        if call.name not in SCHEMAS or call.name not in self.registry.grants:
+        if call.name not in self.registry.schemas_map or call.name not in self.registry.grants:
             raise PermissionError("tool is not granted")
         if not isinstance(call.arguments, dict):
             raise ValueError("tool arguments must be an object")
         encoded = json.dumps(call.arguments, ensure_ascii=False, allow_nan=False)
         if len(encoded) > self.policy["max_input_chars"]:
             raise ValueError("tool arguments exceed configured limit")
-        _, properties, required = SCHEMAS[call.name]
+        _, properties, required = self.registry.schemas_map[call.name]
         if any(key not in call.arguments for key in required) or any(key not in properties for key in call.arguments):
             raise ValueError("tool arguments do not match advertised fields")
         expected = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict}
@@ -95,6 +96,11 @@ class ToolExecutionLayer:
                     keys - {"operation", "prompt", "run_at", "interval_seconds", "target_kind", "target_id"} or
                     ("target_kind" in keys) != ("target_id" in keys)):
                 raise ValueError("schedule create requires prompt and run_at")
+        if call.name == "provision_ability":
+            keys = set(call.arguments)
+            if (call.arguments["operation"] == "inspect" and keys != {"operation"}) or (
+                    call.arguments["operation"] == "create" and keys != {"operation", "kind", "id", "spec"}):
+                raise ValueError("invalid ability provision arguments")
 
     def _validate_output(self, call: ToolCall, result: ToolResult) -> ToolResult:
         """Check result shape and keep model-visible text within the configured budget."""
@@ -179,10 +185,11 @@ class ToolExecutionLayer:
             result = ToolResult(f"tool call denied: {type(error).__name__}", False, "invalid_input" if not isinstance(error, PermissionError) else "denied")
             self._audit(call, "deny", result, int((perf_counter() - started) * 1000), error=error)
             return result
-        requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team", "workflow_run"}
+        requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team", "provision_ability", "workflow_run"}
                             or SKILL_TOOLS.get(call.name, {}).get("approval_required", False))
                            and call.name in self.policy["require_approval_for"]
-                           and not (call.name == "manage_schedule" and call.arguments["operation"] == "list"))
+                           and not (call.name == "manage_schedule" and call.arguments["operation"] == "list")
+                           and not (call.name == "provision_ability" and call.arguments["operation"] == "inspect"))
         if requires_review:
             if self.approval_store is None:
                 result = ToolResult("tool call requires approval; approval channel unavailable", False, "approval_unavailable")

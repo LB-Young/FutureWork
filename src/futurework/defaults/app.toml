@@ -69,7 +69,7 @@ mock_reply = "已记录你的消息。当前使用本地演示模型，尚未执
 [permissions]
 available_tools = ["calculator", "read_file", "find_files", "search_file_contents", "write", "edit", "load_skill", "fetch_webpage", "save_webpage_as_markdown", "bash"]
 safe_default_tools = ["calculator", "read_file", "find_files", "search_file_contents", "load_skill"]
-approval_required_tools = ["write", "edit", "fetch_webpage", "save_webpage_as_markdown", "bash"]
+approval_required_tools = ["write", "edit", "fetch_webpage", "save_webpage_as_markdown", "bash", "provision_ability"]
 
 [tool_runtime]
 workspace = "workspace"

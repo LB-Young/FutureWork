@@ -55,4 +55,8 @@ agent_id = "assistant"
 
 若没有合适好友，小未可以提出创建建议并使用 `manage_friend`，但 `delegate_task` 不会暗中创建好友。`auto` 兼容模式只按 `planner.toml` 的规则匹配已有好友，不会自动选择群聊。候选分数只是排序依据，仍需确认目标模型或外部执行器可用。
 
+创建原生好友时可以在弹窗中同时选择模型、Tool、Skill、Workflow 和 MCP。填入“还缺少的能力”后，页面会将名称、职责、已选配置和缺口作为任务发给小未；她先调用 `provision_ability(operation="inspect")` 核对本机能力。现成能力直接授权；缺少 Skill 时委派小技使用 `skill_find` 搜索三个平台，比较候选后通过 `skill_install` 安装，找不到合适来源则用 `skill_create` 创建。缺少 Tool、MCP 或 Workflow 时，小未调用 `provision_ability(operation="create")` **逐项**生成到用户目录，每项需要单独审批，成功后才调用 `manage_friend` 创建好友。若任何能力安装、验证或审批失败，应说明缺口，不创建一个功能不全的好友。
+
+生成的 Tool 是 `~/.FutureWork/abilities/tools/<ID>/manifest.toml` 加 `handler.py`，脚本须以说明文档字符串开头，提供 `run(args, config)` 并返回字符串；每次执行在独立子进程中进行，受好友授权、入参校验、超时与审批控制。MCP 位于 `abilities/mcp/<ID>/manifest.toml`，创建时要通过实际连接与工具列表检查；Workflow 位于 `abilities/workflows/<ID>/workflow.toml`，必须引用现有活跃好友并通过工作流结构校验。未审批的代码或配置不会写入目录，已有同名能力不会被覆盖。模型生成的 Tool 脚本只做语法和入口校验；依赖、业务正确性仍需在实际使用时验证。
+
 好友私聊、群聊和小未私聊分别使用独立历史。关于任务状态、终止和审批，参阅[任务、工具与审批](/docs/guide/tools-approvals)；运行时对象与执行链见[运行架构](/docs/guide/architecture)。

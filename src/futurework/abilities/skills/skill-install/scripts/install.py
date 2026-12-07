@@ -188,5 +188,6 @@ async def install(args: dict, config: dict) -> str:
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+    config["installed_extensions"]["skills"].append(str((target / "SKILL.md").relative_to(config["home"])))
     return json.dumps({"id": name, "path": str(target), "source": source, "identifier": identifier,
                        "files": sorted(files), "enabled_for_agents": False}, ensure_ascii=False)

@@ -16,3 +16,12 @@
 .capability-section[open] summary{border-bottom:1px solid #edf1ed}
 .capability-section p{margin:13px 15px 5px}
 .capability-section>div{padding:0 15px 12px}
+.modal-card:has(#newAgentName){width:min(560px,100%);max-height:min(760px,90vh);overflow:auto}
+.modal-card select,.modal-card textarea{display:block;width:100%;border:1px solid #dfe8e1;border-radius:9px;padding:11px;margin-top:7px;font-size:12px;background:#fff;color:#243037}
+.modal-card textarea{resize:vertical;min-height:70px}
+.new-agent-abilities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:16px 0}
+.new-agent-abilities .capability-section{margin:0;min-width:0}
+.new-agent-abilities .capability-section>div{max-height:190px;overflow:auto}
+.new-agent-abilities .setting-row{display:flex;margin:0;font-weight:400}
+.new-agent-abilities .setting-row input{display:block;width:40px;height:22px;margin:0;padding:0}
+@media(max-width:520px){.new-agent-abilities{grid-template-columns:1fr}}

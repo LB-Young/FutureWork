@@ -1,0 +1,7 @@
+# 小未在创建好友前补齐缺失的本地 Tool、MCP 或 Workflow；创建需逐项审批。
+schema_version = 1
+id = "provision_ability"
+version = "0.0.1"
+kind = "tool"
+executor = "futurework.abilities.tools.provision_ability.handler:run"
+enabled = true

@@ -43,4 +43,5 @@ def run(args: dict, config: dict) -> str:
     from futurework.environment import ensure_environment_file
 
     ensure_environment_file(home)
+    config["installed_extensions"]["skills"].append(str((path / "SKILL.md").relative_to(home)))
     return json.dumps({"id": name, "path": str(path), "enabled_for_agents": False}, ensure_ascii=False)

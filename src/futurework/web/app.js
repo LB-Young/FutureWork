@@ -283,15 +283,65 @@ async function saveSettings() {
   } catch (error) { showToast(error.message); }
 }
 
+function newAgentSelections() {
+  const tools = [...document.querySelectorAll('[data-new-agent-tool]:checked')].map((input) => input.value);
+  const selected = (kind) => [...document.querySelectorAll(`[data-new-agent-extension="${kind}"]:checked`)].map((input) => input.value);
+  return { model: $('#newAgentModel').value, tools, skills: selected('skills'),
+    workflows: selected('workflows'), mcp: selected('mcp') };
+}
+
+function renderNewAgentCapabilities() {
+  $('#newAgentModel').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`).join('');
+  $('#newAgentModel').value = bootstrap.assistant.model;
+  const defaults = new Set(['calculator', 'read_file', 'find_files', 'search_file_contents', 'load_skill']);
+  $('#newAgentTools').innerHTML = bootstrap.tools.map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-new-agent-tool value="${escapeHtml(tool)}" ${defaults.has(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
+  for (const [kind, container] of [['skills', 'newAgentSkills'], ['workflows', 'newAgentWorkflows'], ['mcp', 'newAgentMcp']]) {
+    const ids = [...new Set((bootstrap.extensions?.[kind] || []).map((path) => {
+      const parts = path.split('/');
+      return kind === 'mcp' && parts.at(-1) !== 'manifest.toml' ? parts.at(-1).replace(/\.toml$/, '') : parts.at(-2);
+    }))].sort();
+    $('#' + container).innerHTML = ids.length ? ids.map((id) => `<label class="setting-row"><span><strong>${escapeHtml(id)}</strong></span><input type="checkbox" data-new-agent-extension="${kind}" value="${escapeHtml(id)}"/><span class="switch"></span></label>`).join('') : '<p>暂无可用能力</p>';
+  }
+  $('#newAgentMcp').onchange = () => {
+    if ($('#newAgentMcp input:checked')) {
+      for (const name of ['mcp_list', 'mcp_call']) {
+        const input = document.querySelector(`[data-new-agent-tool][value="${name}"]`);
+        if (input) input.checked = true;
+      }
+    }
+  };
+}
+
 async function createAgent() {
   const name = $('#newAgentName').value.trim();
   const role = $('#newAgentRole').value.trim();
   if (!name || !role) return showToast('请填写 Agent 名称和专长');
+  const abilities = newAgentSelections();
+  const missing = $('#newAgentNeeds').value.trim();
   try {
-    const agent = await api('/agents', { method: 'POST', body: JSON.stringify({ name, role }) });
+    if (missing) {
+      const prompt = `请创建一位 Agent 好友，名称：${name}；职责：${role}；模型：${abilities.model}。已选能力：Tool ${abilities.tools.join('、') || '无'}；Skill ${abilities.skills.join('、') || '无'}；Workflow ${abilities.workflows.join('、') || '无'}；MCP ${abilities.mcp.join('、') || '无'}。还需要补齐：${missing}。请先检查本机能力，缺少 Skill 时委派小技搜索、比较、安装或创建；缺少 Tool、MCP、Workflow 时逐项生成并申请审批。全部可用后再创建好友并赋予相应权限；失败时说明未完成的能力。`;
+      closeOverlays();
+      await selectConversation('assistant');
+      const clientMessageId = crypto.randomUUID();
+      const outgoing = { id: clientMessageId, client_message_id: clientMessageId,
+        conversation_id: 'assistant', from: 'me', speaker: '你', text: prompt,
+        created_at: new Date().toISOString() };
+      pendingMessages.set(clientMessageId, outgoing);
+      messages.push(outgoing);
+      renderChat();
+      void deliverMessage(outgoing);
+      $('#newAgentName').value = '';
+      $('#newAgentRole').value = '';
+      $('#newAgentNeeds').value = '';
+      showToast('已交给小未补齐能力并创建好友，请在小未对话中查看进度与审批');
+      return;
+    }
+    const agent = await api('/agents', { method: 'POST', body: JSON.stringify({ name, role, ...abilities }) });
     closeOverlays();
     $('#newAgentName').value = '';
     $('#newAgentRole').value = '';
+    $('#newAgentNeeds').value = '';
     await selectConversation(agent.id);
     showToast(`${agent.name}已加入团队`);
   } catch (error) { showToast(error.message); }
@@ -420,7 +470,7 @@ $('#agentSettings').addEventListener('click', openSettings);
 $('#closeDrawer').addEventListener('click', closeOverlays);
 $('#overlay').addEventListener('click', closeOverlays);
 $('#saveSettings').addEventListener('click', saveSettings);
-$('#newAgentButton').addEventListener('click', () => { $('#createModal').hidden = false; $('#newAgentName').focus(); });
+$('#newAgentButton').addEventListener('click', () => { renderNewAgentCapabilities(); $('#createModal').hidden = false; $('#newAgentName').focus(); });
 $('#newGroupButton').addEventListener('click', () => {
   $('#groupMemberList').innerHTML = agents.map((agent) => `<label class="setting-row"><span><strong>${escapeHtml(agent.name)}</strong><small>${escapeHtml(agent.role)}</small></span><input type="checkbox" data-group-member="${agent.id}"/><span class="switch"></span></label>`).join('');
   $('#groupModal').hidden = false;

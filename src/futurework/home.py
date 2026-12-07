@@ -237,8 +237,8 @@ def ensure_home(override: str | Path | None = None) -> Path:
         extensions = assistant_doc.get("extensions", {})
         if "skill-creator" in extensions.get("skills", []):
             extensions["skills"] = [name for name in extensions["skills"] if name != "skill-creator"]
-        if any(name not in tools for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams")):
-            tools.extend(name for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams") if name not in tools)
+        if any(name not in tools for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "provision_ability", "find_friends_and_teams")):
+            tools.extend(name for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "provision_ability", "find_friends_and_teams") if name not in tools)
             assistant_doc["tools"] = tools
         if assistant_doc.as_string() != assistant_file.read_text(encoding="utf-8"):
             from futurework.abilities.tools.management import atomic_text

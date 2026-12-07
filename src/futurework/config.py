@@ -7,6 +7,7 @@ import tomllib
 
 from futurework.config_store.loader import load_user_config
 from futurework.runtime.tool_dispatch import PUBLIC_TOOLS, REPLAY_SAFE_TOOLS, SCHEMAS
+from futurework.extension_system.user_tools import discover_user_tools
 from futurework.extension_system.skill_tools import SKILL_TOOLS
 from futurework.kinds import ASSISTANT
 
@@ -43,10 +44,14 @@ def load_config(home: Path) -> dict:
        any(type(directory.get(key)) not in (int, float) or directory[key] <= 0 for key in
            ("name_weight", "role_weight", "capability_weight", "member_weight", "profile_weight")):
         raise ValueError("app.toml [directory_search] contains invalid search limits or weights")
-    config["permissions"]["available_tools"] = list(PUBLIC_TOOLS)
+    config["user_tools"] = discover_user_tools(home)
+    if set(config["user_tools"]) & set(SCHEMAS):
+        raise ValueError("user Tool ID conflicts with a built-in Tool")
+    config["permissions"]["available_tools"] = [*PUBLIC_TOOLS, *config["user_tools"]]
     config["permissions"]["safe_default_tools"] = [name for name in config["permissions"]["safe_default_tools"] if name in SCHEMAS]
     required = set(bundled["permissions"]["approval_required_tools"]) | set(config["permissions"]["approval_required_tools"])
     config["permissions"]["approval_required_tools"] = [name for name in SCHEMAS if name in required]
+    config["permissions"]["approval_required_tools"].extend(config["user_tools"])
     assistant = raw["agents"][ASSISTANT]
     config["ui"]["assistant_name"] = assistant["name"]
     config["ui"]["assistant_role"] = assistant["role"]
@@ -107,7 +112,8 @@ def load_config(home: Path) -> dict:
     config["tool_execution"] = _merge(tool_defaults["execution"], raw["settings"]["tools"].get("execution", {}))
     policy = config["tool_execution"]
     policy["require_approval_for"] = list(dict.fromkeys(
-        [*policy["require_approval_for"], "manage_friend", "manage_team", "workflow_run",
+        [*policy["require_approval_for"], "manage_friend", "manage_team", "provision_ability", "workflow_run",
+         *config["user_tools"],
          *(name for name, item in SKILL_TOOLS.items() if item.get("approval_required"))]))
     policy["retry_read_tools"] = list(dict.fromkeys(
         [*policy["retry_read_tools"], *(name for name, item in SKILL_TOOLS.items() if item.get("retry_safe"))]))
@@ -119,7 +125,7 @@ def load_config(home: Path) -> dict:
     if policy["max_backoff_seconds"] < policy["base_backoff_seconds"]:
         raise ValueError("tool execution max backoff must cover base backoff")
     for key in ("require_approval_for", "retry_read_tools"):
-        if not isinstance(policy[key], list) or any(name not in SCHEMAS for name in policy[key]):
+        if not isinstance(policy[key], list) or any(name not in SCHEMAS and name not in config["user_tools"] for name in policy[key]):
             raise ValueError(f"invalid tool execution {key}")
     if not set(policy["retry_read_tools"]).issubset(REPLAY_SAFE_TOOLS):
         raise ValueError("tool retries are restricted to replay-safe built-ins")

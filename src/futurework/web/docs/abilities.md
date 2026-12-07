@@ -2,6 +2,8 @@
 
 内置能力位于安装包的 `src/futurework/abilities/`，按 `tools/`、`skills/`、`mcp/`、`workflows/`、`friends/`、`teams/` 分类。用户专用能力写在 `~/.FutureWork/abilities/` 的同名子目录；修改配置后重启服务。通用工具的脚本位于 `tools/<名称>/handler.py`；Skill 专属工具的脚本位于对应 Skill 的 `scripts/`，由其 `manifest.toml` 声明入口。
 
+小未可用 `provision_ability` 查询已安装能力，并在创建好友前逐项生成缺失的本地 Tool、MCP 或 Workflow。创建操作始终要求审批；Tool 源码或 MCP 命令会完整展示在审批参数里。新 Tool 的 manifest 声明输入 schema，运行时代码在同目录的 `handler.py`；系统只在好友明确授权后执行，生成的 Tool 默认需要逐次调用审批。MCP 创建时实际连接并列出工具，Workflow 创建时验证步骤和目标好友。Skill 的搜索、安装和创建仍由小技负责。新增能力会更新当前服务中的可用目录，并持久保存到用户目录，重启后仍可加载。
+
 ## Skill
 
 随包提供六个 Skill：`dynamic_plan` 用于复杂任务的分步规划；`skill-finder`、`skill-install`、`skill-creator` 由内置好友“小技”使用；`external-agent-discovery`、`external-agent-connect` 由内置好友“小桥”使用。每个 Skill 的执行代码放在自己的 `scripts/` 目录，`manifest.toml` 可以声明任意多个工具入口；好友在 `[extensions].skills` 选择后自动获得该 Skill 声明的工具。停用内置 Skill 只需从好友 TOML 中移除其 ID；用户安装的 Skill 在移除引用后，还可删除其用户目录。不必修改全局工具注册代码。小未接到 Skill 搜索、安装或制作需求时会委派给小技。小技通过 `skill_find` 分别搜索 skills.sh、SkillsMP、ClawHub，返回候选、排序依据和各站失败信息；人工判断适用性与依赖后推荐一个。SkillsMP 可匿名搜索，若触发额度或站点限制，可在 `.env` 中填写 `SKILLSMP_API_KEY`。`skill_install` 和 `skill_create` 需要单次审批，成功后写入 `~/.FutureWork/abilities/skills/<技能ID>/`。安装不会自动启用或执行其中的脚本；已有目录不会被覆盖。你也可以手动在该目录放入 `SKILL.md`；旧版 `~/.FutureWork/skills/<技能ID>/` 仍可读取。
