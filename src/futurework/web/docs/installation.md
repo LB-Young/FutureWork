@@ -53,7 +53,7 @@ futurework serve
 DEEPSEEK_API_KEY=你的密钥
 ```
 
-保存后运行 `futurework serve`；Web、App、API 和 CLI 入口都会自动读取所选用户目录的 `.env`。其中预列 DeepSeek、OpenAI、阿里云、Kimi、MiniMax、OpenRouter、Anthropic、MiMo、智谱、公司 HTTP 代理、无页面 API、Claude Code 和 Codex 等所需变量；用不到的项留空。显式设置在启动进程里的同名环境变量优先。密钥不要写入 `models.toml`、Agent TOML 或 Git。只使用下述本地模型时，无需配置 DeepSeek 密钥。
+保存后运行 `futurework serve`；Web、App、API 和 CLI 入口都会自动读取所选用户目录的 `.env`。其中预列 DeepSeek、OpenAI、阿里云、Kimi、MiniMax、OpenRouter、Anthropic、MiMo、智谱、公司 HTTP 代理、无页面 API、Claude Code 和 Codex 等所需变量；用不到的项留空。默认由启动进程里的同名环境变量优先；如果某个外接程序必须使用用户 `.env` 中的值，可在 `~/.FutureWork/environment_policy.toml` 设置 `[precedence] prefer_home_values = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]` 等变量名。这里仅列名称，密钥值仍只放在 `.env`。密钥不要写入 `models.toml`、Agent TOML 或 Git。只使用下述本地模型时，无需配置 DeepSeek 密钥。
 
 初始化和每次启动只会在 `.env` **末尾追加缺少的变量名**，不会删除或改写已有赋值。安装新 Skill、MCP 或配置新的模型变量后再次运行 `futurework init`；通过 `skill_create` 创建且说明中引用了新变量的 Skill 会立即把变量名追加到 `.env`。程序没有直接修改已有 `.env` 值的接口；已有值只能由用户本人编辑。将来若增加应用内修改入口，必须先提交审批，不能静默改值。`.env` 不提交仓库；修改后需重启服务。`FUTUREWORK_HOME` 决定去哪个目录找 `.env`，因此它应在启动命令的环境中或用 `--home` 指定，不能靠 `.env` 自己改变目录。
 

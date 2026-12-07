@@ -1,0 +1,3 @@
+# 环境变量优先级。仅列出的名称可由用户 .env 覆盖启动进程中的同名值。
+[precedence]
+prefer_home_values = []

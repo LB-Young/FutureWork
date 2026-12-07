@@ -16,7 +16,7 @@ ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 SECRET_NAME = re.compile(r"\b[A-Z][A-Z0-9_]*(?:API_KEY|AUTH_TOKEN|BASE_URL|SECRET)\b")
 SYSTEM_NAMES = {"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"}
-_loaded: dict[str, str] = {}
+_loaded: dict[str, tuple[str, str | None]] = {}
 _lock = threading.RLock()
 
 
@@ -107,12 +107,25 @@ def _literal(raw: str) -> str:
 
 
 def load_environment(home: Path) -> None:
-    """Load nonempty values, preserving explicit process environment variables."""
+    """Load .env, using explicit per-name home precedence when configured."""
     path = home / ".env"
+    policy_path = home / "environment_policy.toml"
+    if policy_path.is_symlink():
+        raise ValueError("FutureWork environment policy must not be a symbolic link")
+    with policy_path.open("rb") as source:
+        selected = tomllib.load(source).get("precedence", {}).get("prefer_home_values", [])
+    if not isinstance(selected, list) or any(not isinstance(name, str) or not NAME.fullmatch(name)
+                                             or name in SYSTEM_NAMES or name == "FUTUREWORK_HOME"
+                                             for name in selected) or len(selected) != len(set(selected)):
+        raise ValueError("environment_policy.toml contains invalid precedence names")
+    prefer_home = set(selected)
     with _lock:
-        for name, value in list(_loaded.items()):
+        for name, (value, previous) in list(_loaded.items()):
             if os.environ.get(name) == value:
-                os.environ.pop(name, None)
+                if previous is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = previous
             del _loaded[name]
         for line in path.read_text(encoding="utf-8").splitlines():
             match = ASSIGNMENT.match(line)
@@ -120,6 +133,7 @@ def load_environment(home: Path) -> None:
                 continue
             name = match.group(1)
             value = _literal(line[match.end():])
-            if value and name not in os.environ:
+            if value and (name not in os.environ or name in prefer_home):
+                previous = os.environ.get(name)
                 os.environ[name] = value
-                _loaded[name] = value
+                _loaded[name] = (value, previous)

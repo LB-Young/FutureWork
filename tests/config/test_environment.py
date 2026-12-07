@@ -57,6 +57,23 @@ def test_values_from_another_home_are_not_reused(tmp_path, monkeypatch):
     assert "DEEPSEEK_API_KEY" not in os.environ
 
 
+def test_selected_home_values_override_process_and_restore_on_home_switch(tmp_path, monkeypatch):
+    home = ensure_home(tmp_path / "preferred")
+    policy = home / "environment_policy.toml"
+    policy.write_text('[precedence]\nprefer_home_values = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]\n')
+    path = home / ".env"
+    path.write_text(path.read_text().replace("ANTHROPIC_BASE_URL=\n", "ANTHROPIC_BASE_URL=https://example.test/anthropic\n")
+                    .replace("ANTHROPIC_AUTH_TOKEN=\n", "ANTHROPIC_AUTH_TOKEN=home-test-token\n"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://old.example.test")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "process-test-token")
+    load_environment(home)
+    assert os.environ["ANTHROPIC_BASE_URL"] == "https://example.test/anthropic"
+    assert os.environ["ANTHROPIC_AUTH_TOKEN"] == "home-test-token"
+    ensure_home(tmp_path / "other")
+    assert os.environ["ANTHROPIC_BASE_URL"] == "https://old.example.test"
+    assert os.environ["ANTHROPIC_AUTH_TOKEN"] == "process-test-token"
+
+
 def test_headless_api_reads_its_key_from_home_env(tmp_path, monkeypatch):
     monkeypatch.delenv("FUTUREWORK_API_KEY", raising=False)
     home = ensure_home(tmp_path / "home")
