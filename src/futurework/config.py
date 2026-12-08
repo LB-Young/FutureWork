@@ -89,6 +89,13 @@ def load_config(home: Path) -> dict:
                                     raw["settings"]["extensions"].get("skill_creator", {}))
     config["skill_marketplace"] = _merge(extension_defaults["skill_marketplace"],
                                           raw["settings"]["extensions"].get("skill_marketplace", {}))
+    config["mcp_marketplace"] = _merge(extension_defaults["mcp_marketplace"],
+                                        raw["settings"]["extensions"].get("mcp_marketplace", {}))
+    mcp_marketplace = config["mcp_marketplace"]
+    if (mcp_marketplace["registry_url"] != extension_defaults["mcp_marketplace"]["registry_url"] or
+            any(type(mcp_marketplace.get(key)) is not int or mcp_marketplace[key] <= 0 for key in
+                ("timeout_seconds", "max_query_chars", "search_limit", "max_response_bytes", "max_package_args", "max_arg_chars"))):
+        raise ValueError("extensions.toml MCP marketplace settings are invalid")
     marketplace = config["skill_marketplace"]
     if any(type(marketplace.get(key)) is not int or marketplace[key] <= 0 for key in
            ("timeout_seconds", "max_query_chars", "search_per_source", "max_download_bytes", "max_file_bytes", "max_files")) or \

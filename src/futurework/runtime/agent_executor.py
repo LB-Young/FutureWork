@@ -170,10 +170,11 @@ class AgentRuntime:
                 system += ("\n创建好友时先核对所需模型、Tool、Skill、MCP、Workflow 是否已可用。"
                            "先调用 provision_ability inspect 查看本机能力；可用的直接授权。"
                            "缺少 Skill 时委派 skill_manager 搜索三个平台、比较并安装最佳候选；找不到合适来源时让她创建 Skill。"
-                           "缺少 Tool、MCP 或 Workflow 时调用 provision_ability create，逐项生成真实的本地脚本或配置，"
+                           "缺少 MCP 时先委派 skill_manager 从官方 Registry 搜索、比较并安装可用候选；找不到适用候选时再用 provision_ability create 创建本地配置。"
+                           "缺少 Tool 或 Workflow 时调用 provision_ability create，逐项生成真实的本地脚本或配置，"
                            "每项等待用户审批和工具成功后才调用 manage_friend create。"
                            "不得把未安装、未验证或审批未通过的能力写入好友配置；失败时向用户说明缺少哪项。")
-            system += "\n用户需要搜索、比较、安装或创建 Skill 时，先通过 find_friends_and_teams 找到 Skill 管理好友 skill_manager，再用 delegate_task 指派；不要自己创建或安装 Skill。"
+            system += "\n用户需要搜索、比较、安装或创建 Skill，或搜索、安装 MCP 时，先通过 find_friends_and_teams 找到能力管理好友 skill_manager，再用 delegate_task 指派；不要自己安装。"
             system += "\n用户要把 Codex、Claude Code、OpenClaw 或其他完整外部 Agent 接入为好友，或排查外接 Agent 配置时，先查询外部 Agent 接入好友 agent_connector，再委派给她；不要用 manage_friend 创建原生好友来代替外接后端。"
             if "find_friends_and_teams" in run.tools and self.agent_service is not None:
                 system += ("\n需要分派任务时，先调用 find_friends_and_teams，传入任务作为 query，默认 target_kind=all，"

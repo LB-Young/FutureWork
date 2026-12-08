@@ -2,11 +2,11 @@
 
 内置能力位于安装包的 `src/futurework/abilities/`，按 `tools/`、`skills/`、`mcp/`、`workflows/`、`friends/`、`teams/` 分类。用户专用能力写在 `~/.FutureWork/abilities/` 的同名子目录；修改配置后重启服务。通用工具的脚本位于 `tools/<名称>/handler.py`；Skill 专属工具的脚本位于对应 Skill 的 `scripts/`，由其 `manifest.toml` 声明入口。
 
-小未可用 `provision_ability` 查询已安装能力，并在创建好友前逐项生成缺失的本地 Tool、MCP 或 Workflow。创建操作始终要求审批；Tool 源码或 MCP 命令会完整展示在审批参数里。新 Tool 的 manifest 声明输入 schema，运行时代码在同目录的 `handler.py`；系统只在好友明确授权后执行，生成的 Tool 默认需要逐次调用审批。MCP 创建时实际连接并列出工具，Workflow 创建时验证步骤和目标好友。Skill 的搜索、安装和创建仍由小技负责。新增能力会更新当前服务中的可用目录，并持久保存到用户目录，重启后仍可加载。
+小未可用 `provision_ability` 查询已安装能力，并在创建好友前逐项生成缺失的本地 Tool、MCP 或 Workflow。创建操作始终要求审批；Tool 源码或 MCP 命令会完整展示在审批参数里。新 Tool 的 manifest 声明输入 schema，运行时代码在同目录的 `handler.py`；系统只在好友明确授权后执行，生成的 Tool 默认需要逐次调用审批。MCP 创建时实际连接并列出工具，Workflow 创建时验证步骤和目标好友。Skill 的搜索、安装和创建，以及 MCP 的搜索、安装由小技负责。新增能力会更新当前服务中的可用目录，并持久保存到用户目录，重启后仍可加载。
 
 ## Skill
 
-随包提供六个 Skill：`dynamic_plan` 用于复杂任务的分步规划；`skill-finder`、`skill-install`、`skill-creator` 由内置好友“小技”使用；`external-agent-discovery`、`external-agent-connect` 由内置好友“小桥”使用。每个 Skill 的执行代码放在自己的 `scripts/` 目录，`manifest.toml` 可以声明任意多个工具入口；好友在 `[extensions].skills` 选择后自动获得该 Skill 声明的工具。停用内置 Skill 只需从好友 TOML 中移除其 ID；用户安装的 Skill 在移除引用后，还可删除其用户目录。不必修改全局工具注册代码。小未接到 Skill 搜索、安装或制作需求时会委派给小技。小技通过 `skill_find` 分别搜索 skills.sh、SkillsMP、ClawHub，返回候选、排序依据和各站失败信息；人工判断适用性与依赖后推荐一个。SkillsMP 可匿名搜索，若触发额度或站点限制，可在 `.env` 中填写 `SKILLSMP_API_KEY`。`skill_install` 和 `skill_create` 需要单次审批，成功后写入 `~/.FutureWork/abilities/skills/<技能ID>/`。安装不会自动启用或执行其中的脚本；已有目录不会被覆盖。你也可以手动在该目录放入 `SKILL.md`；旧版 `~/.FutureWork/skills/<技能ID>/` 仍可读取。
+随包提供八个 Skill：`dynamic_plan` 用于复杂任务的分步规划；`skill-finder`、`skill-install`、`skill-creator`、`mcp-finder`、`mcp-install` 由内置好友“小技”使用；`external-agent-discovery`、`external-agent-connect` 由内置好友“小桥”使用。每个 Skill 的执行代码放在自己的 `scripts/` 目录，`manifest.toml` 可以声明任意多个工具入口；好友在 `[extensions].skills` 选择后自动获得该 Skill 声明的工具。停用内置 Skill 只需从好友 TOML 中移除其 ID；用户安装的 Skill 在移除引用后，还可删除其用户目录。不必修改全局工具注册代码。小未接到 Skill 搜索、安装或制作需求时会委派给小技。小技通过 `skill_find` 分别搜索 skills.sh、SkillsMP、ClawHub，返回候选、排序依据和各站失败信息；人工判断适用性与依赖后推荐一个。SkillsMP 可匿名搜索，若触发额度或站点限制，可在 `.env` 中填写 `SKILLSMP_API_KEY`。`skill_install` 和 `skill_create` 需要单次审批，成功后写入 `~/.FutureWork/abilities/skills/<技能ID>/`。安装不会自动启用或执行其中的脚本；已有目录不会被覆盖。你也可以手动在该目录放入 `SKILL.md`；旧版 `~/.FutureWork/skills/<技能ID>/` 仍可读取。
 
 安装 Skill 不会自动授权任何好友。打开小未或原生好友对话框，点“配置能力”，在 Skill、Workflow、MCP 区域勾选并保存；也可以在对应的 `agents/assistant.toml` 或 `abilities/friends/<ID>.toml` 中配置：
 
@@ -20,6 +20,8 @@ mcp = ["服务ID"]
 `load_skill` 只读取当前好友已启用的 Skill。Skill 提供方法说明，不授予额外文件或网络权限。`dynamic_plan` 指导何时规划、如何验收和修订；若要把计划状态保存到系统，还需给该好友授权 `manage_plan` 工具。
 
 ## MCP
+
+小技使用 `mcp_find` 搜索官方 MCP Registry，返回当前支持的 npm stdio 服务、所需环境变量和参数，并比较后推荐。`mcp_install` 需要逐次审批，按 Registry 中的精确包版本生成 `~/.FutureWork/abilities/mcp/<ID>/manifest.toml`，使用本机 `npx` 启动并验证工具列表。缺少必需环境变量时先安装配置并提示在 `.env` 中填写；填写后重启服务再验证连接。连接失败时删除刚创建的配置。安装不会自动给任何好友授权 MCP。当前搜索与安装仅覆盖 npm stdio 包；其它传输方式或手工构建的 MCP 请使用 `provision_ability` 或自行配置。
 
 在 `~/.FutureWork/abilities/mcp/<服务ID>/manifest.toml` 定义服务的 `id`、`enabled`、`command`、`args` 和可选环境变量列表。安装包未来新增并启用的内置 MCP 也会自动出现在配置清单中；内置的 `example_server` 目前是禁用示例，不会显示。好友还必须在 `tools` 中启用 `mcp_list`、`mcp_call`，并在 `[extensions]` 中列出该 MCP 服务。模型先列出工具，再调用服务公开的工具；调用前验证授权与服务清单，默认需单次审批。新增 MCP 授权需要配置审批。当前支持本机 stdio 传输，尚不支持远程 HTTP MCP。
 

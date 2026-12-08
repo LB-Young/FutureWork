@@ -1,0 +1,22 @@
+# 官方 MCP Registry 搜索入口，由小技按需调用。
+schema_version = 1
+id = "mcp-finder"
+version = "0.0.1"
+kind = "skill"
+enabled = true
+
+[[tools]]
+name = "mcp_find"
+description = "Search the official MCP Registry for stdio npm servers; compare source, dependencies and required configuration."
+script = "search.py"
+function = "find"
+required = ["query"]
+retry_safe = true
+output_format = "json"
+required_output = ["query", "candidates", "recommended", "source_errors"]
+
+[tools.properties.query]
+type = "string"
+
+[tools.properties.limit]
+type = "integer"

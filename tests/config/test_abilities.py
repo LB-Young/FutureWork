@@ -33,15 +33,15 @@ def test_new_home_installs_multimedia_and_user_ability_directories(tmp_path):
     assert {agent["name"] for agent in bootstrap["agents"]} == {"小T", "小V", "Codex", "OpenClaw", "Claude Code", "小技", "小桥"}
     assert [group["name"] for group in bootstrap["groups"]] == ["媒体群"]
     skill_root = files("futurework").joinpath("abilities", "skills")
-    assert {path.name for path in skill_root.iterdir() if path.joinpath("SKILL.md").is_file()} == {"skill-creator", "dynamic_plan", "skill-finder", "skill-install", "external-agent-discovery", "external-agent-connect"}
+    assert {path.name for path in skill_root.iterdir() if path.joinpath("SKILL.md").is_file()} == {"skill-creator", "dynamic_plan", "skill-finder", "skill-install", "mcp-finder", "mcp-install", "external-agent-discovery", "external-agent-connect"}
     assert (home / "user.md").read_text(encoding="utf-8") == ""
     for name in ("tools", "skills", "mcp", "workflows", "friends", "teams"):
         assert (home / "abilities" / name).is_dir()
     assert config["agent_extensions"]["assistant"]["skills"] == ["dynamic_plan"]
-    assert set(config["agent_extensions"]["skill_manager"]["skills"]) == {"skill-creator", "skill-finder", "skill-install"}
+    assert set(config["agent_extensions"]["skill_manager"]["skills"]) == {"skill-creator", "skill-finder", "skill-install", "mcp-finder", "mcp-install"}
     manager = next(item for item in config["agents"]["seed"] if item["id"] == "skill_manager")
     assert manager["tools"] == ["load_skill"]
-    assert {"skill_create", "skill_find", "skill_install"}.issubset(
+    assert {"skill_create", "skill_find", "skill_install", "mcp_find", "mcp_install"}.issubset(
         AgentRun.from_records(manager, [], config).tools)
     agents = [{**item, "status": "active"} for item in config["agents"]["seed"]]
     assert any(item.agent_id == "image" for item in TaskPlanner(config).assign_steps("生成图片", agents))

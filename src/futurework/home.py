@@ -253,6 +253,19 @@ def ensure_home(override: str | Path | None = None) -> Path:
                 if not target.exists():
                     target.write_bytes(source.read_bytes())
         if category == "friends":
+            manager_file = target_dir / "skill_manager.toml"
+            if manager_file.is_file():
+                manager = tomlkit.parse(manager_file.read_text(encoding="utf-8"))
+                old_skills = ["skill-finder", "skill-install", "skill-creator"]
+                if list(manager.get("extensions", {}).get("skills", [])) == old_skills:
+                    manager["extensions"]["skills"] = [*old_skills, "mcp-finder", "mcp-install"]
+                    manager["capabilities"]["mcp.search"] = 1.0
+                    manager["capabilities"]["mcp.install"] = 1.0
+                    manager["responsibilities"] = ("从 skills.sh、SkillsMP 和 ClawHub 搜索 Skill，从官方 MCP Registry 搜索可用的 stdio MCP；"
+                                                   "比较候选的适用性、来源和依赖，用户要求安装时走审批。用户要新建 Skill 时使用 skill-creator。安装后不自动授权好友使用。")
+                    from futurework.abilities.tools.management import atomic_text
+                    atomic_text(manager_file, tomlkit.dumps(manager))
+        if category == "friends":
             for definition in target_dir.glob("*.toml"):
                 doc = tomlkit.parse(definition.read_text(encoding="utf-8"))
                 execution = doc.get("execution", {})

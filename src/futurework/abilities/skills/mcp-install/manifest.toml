@@ -1,0 +1,27 @@
+# MCP Registry 候选的受控安装入口，执行前须审批。
+schema_version = 1
+id = "mcp-install"
+version = "0.0.1"
+kind = "skill"
+enabled = true
+
+[[tools]]
+name = "mcp_install"
+description = "Install an exact npm stdio MCP Registry package as a FutureWork MCP server after approval."
+script = "install.py"
+function = "install"
+required = ["identifier", "version"]
+approval_required = true
+timeout_seconds = 120
+output_format = "json"
+required_output = ["id", "path", "identifier", "version", "enabled_for_agents", "verified"]
+
+[tools.properties.identifier]
+type = "string"
+
+[tools.properties.version]
+type = "string"
+
+[tools.properties.package_args]
+type = "array"
+items = {type = "string"}
