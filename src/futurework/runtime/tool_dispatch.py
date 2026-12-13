@@ -67,7 +67,7 @@ SCHEMAS = {
                        "capabilities": {"type": "object"}}, []),
     "provision_ability": ("Inspect installed abilities (operation=inspect), or create exactly one missing local Tool, MCP or Workflow after approval (operation=create, kind, id, spec). "
                           "Tool spec: description, properties, required, Python script starting with a module docstring and defining run(args, config). MCP spec: command, args, env names. "
-                          "Workflow spec: steps. Never overwrite an installed ability. Only XiaoWei's personal chat may create.",
+                          "Workflow spec: steps. Never overwrite an installed ability. Only the ability expansion engineer's private chat may use this tool.",
                           {"operation": {"type": "string", "enum": ["inspect", "create"]},
                            "kind": {"type": "string", "enum": ["tool", "mcp", "workflow"]},
                            "id": {"type": "string"}, "spec": {"type": "object"}}, ["operation"]),
@@ -295,8 +295,8 @@ class ToolRegistry:
                         return ToolResult("team creation service is unavailable", False)
                     content = manage_team_handler.run(arguments, self.group_service)
             elif name == "provision_ability":
-                if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT:
-                    return ToolResult("ability provisioning is available only to XiaoWei's personal conversation", False)
+                if self.agent_id != "skill_manager" or self.scope is None or self.scope.kind != FRIEND or self.scope.id != "skill_manager":
+                    return ToolResult("ability provisioning is available only to the ability expansion engineer's private conversation", False)
                 content = await provision_ability_handler.run(arguments, self.config, self.agent_service)
             elif name == "search_memory":
                 if self.memory_retriever is None or self.scope is None:

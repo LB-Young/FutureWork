@@ -145,6 +145,60 @@ def migrate_identity_profiles(home: Path) -> None:
             source.replace(target)
 
 
+def refresh_builtin_job_profiles(home: Path) -> None:
+    """Refresh only untouched built-in identity lines while preserving user additions."""
+    updates = {
+        "image": {
+            "# 小T · 人物长期记忆": "# 图像工程师 · 人物长期记忆",
+        },
+        "video": {
+            "# 小V · 人物长期记忆": "# 视频工程师 · 人物长期记忆",
+        },
+        "skill_manager": {
+            "# 小技 · 人物长期记忆": "# 能力拓展工程师 · 人物长期记忆",
+            "- 角色：Skill 搜索、评估、安装与创建": "- 角色：Tool、Skill、MCP 与 Workflow 能力拓展",
+            "- 角色：Skill 与 MCP 搜索、评估、安装，以及 Skill 创建": "- 角色：Tool、Skill、MCP 与 Workflow 能力拓展",
+            "- 主要职责：从 skills.sh、SkillsMP 和 ClawHub 搜索并比较候选，只推荐适用且可追溯来源的 Skill；用户确认后安装。用户要新建 Skill 时使用 skill-creator。不得把安装等同于启用。":
+                "- 主要职责：先查询已有能力；为任务搜索、比较和安装 Skill 与 MCP，缺少适用来源时创建 Skill 或本地 MCP；按需求逐项实现真实的 Tool 脚本或 Workflow 配置，并完成验证。每项创建或安装都按工具策略审批；只报告已成功的能力，不自行授权给其他好友。",
+            "- 主要职责：从 skills.sh、SkillsMP 和 ClawHub 搜索 Skill，从官方 MCP Registry 搜索可用的 stdio MCP；比较候选的适用性、来源和依赖，用户要求安装时走审批。用户要新建 Skill 时使用 skill-creator。安装后不自动授权好友使用。":
+                "- 主要职责：先查询已有能力；为任务搜索、比较和安装 Skill 与 MCP，缺少适用来源时创建 Skill 或本地 MCP；按需求逐项实现真实的 Tool 脚本或 Workflow 配置，并完成验证。每项创建或安装都按工具策略审批；只报告已成功的能力，不自行授权给其他好友。",
+            "- 擅长能力：skills.search、skills.install、skills.create":
+                "- 擅长能力：skills.search、skills.install、skills.create、mcp.search、mcp.install、tools.create、workflows.create",
+        },
+        "agent_connector": {
+            "# 小桥 · 人物长期记忆": "# Agent 集成工程师 · 人物长期记忆",
+        },
+    }
+    for agent_id, replacements in updates.items():
+        path = home / "memory" / "agents" / agent_id / "profile.md"
+        if not path.is_file() or path.is_symlink():
+            continue
+        content = path.read_text(encoding="utf-8")
+        lines = content.splitlines(keepends=True)
+        revised = "".join(replacements.get(line.rstrip("\r\n"), line.rstrip("\r\n")) +
+                          line[len(line.rstrip("\r\n")):] for line in lines)
+        if revised != content:
+            from futurework.abilities.tools.management import atomic_text
+            atomic_text(path, revised)
+
+
+def migrate_builtin_planner_names(home: Path) -> None:
+    """Keep old planner suggestions aligned with renamed built-in media friends."""
+    path = home / "app.toml"
+    if not path.is_file():
+        return
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    changed = False
+    for rule in doc.get("planner", {}).get("rules", []):
+        old_name = rule.get("agent_name")
+        if old_name in {"小T", "小V"}:
+            rule["agent_name"] = {"小T": "图像工程师", "小V": "视频工程师"}[old_name]
+            changed = True
+    if changed:
+        from futurework.abilities.tools.management import atomic_text
+        atomic_text(path, tomlkit.dumps(doc))
+
+
 def home_path(override: str | Path | None = None) -> Path:
     """Choose an explicit home, FUTUREWORK_HOME, or ~/.FutureWork."""
     selected = override if override is not None else os.environ.get("FUTUREWORK_HOME")
@@ -176,6 +230,7 @@ def ensure_home(override: str | Path | None = None) -> Path:
         if not target.exists():
             target.write_bytes(source.read_bytes())
     migrate_tool_names(home)
+    migrate_builtin_planner_names(home)
     # Materialize packaged CLI profiles in the user's TOML, preserving connection overrides.
     backends_file = home / "agent_backends.toml"
     backends_doc = tomlkit.parse(backends_file.read_text(encoding="utf-8"))
@@ -237,9 +292,10 @@ def ensure_home(override: str | Path | None = None) -> Path:
         extensions = assistant_doc.get("extensions", {})
         if "skill-creator" in extensions.get("skills", []):
             extensions["skills"] = [name for name in extensions["skills"] if name != "skill-creator"]
-        if any(name not in tools for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "provision_ability", "find_friends_and_teams")):
-            tools.extend(name for name in ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "provision_ability", "find_friends_and_teams") if name not in tools)
-            assistant_doc["tools"] = tools
+        coordinator_tools = ("delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams")
+        tools = [name for name in tools if name != "provision_ability"]
+        tools.extend(name for name in coordinator_tools if name not in tools)
+        assistant_doc["tools"] = tools
         if assistant_doc.as_string() != assistant_file.read_text(encoding="utf-8"):
             from futurework.abilities.tools.management import atomic_text
             atomic_text(assistant_file, tomlkit.dumps(assistant_doc))
@@ -253,9 +309,19 @@ def ensure_home(override: str | Path | None = None) -> Path:
                 if not target.exists():
                     target.write_bytes(source.read_bytes())
         if category == "friends":
+            for agent_id, old_name, new_name in (("image", "小T", "图像工程师"),
+                                                  ("video", "小V", "视频工程师")):
+                definition = target_dir / f"{agent_id}.toml"
+                if definition.is_file():
+                    doc = tomlkit.parse(definition.read_text(encoding="utf-8"))
+                    if doc.get("name") == old_name:
+                        doc["name"] = new_name
+                        from futurework.abilities.tools.management import atomic_text
+                        atomic_text(definition, tomlkit.dumps(doc))
             manager_file = target_dir / "skill_manager.toml"
             if manager_file.is_file():
                 manager = tomlkit.parse(manager_file.read_text(encoding="utf-8"))
+                original = manager.as_string()
                 old_skills = ["skill-finder", "skill-install", "skill-creator"]
                 if list(manager.get("extensions", {}).get("skills", [])) == old_skills:
                     manager["extensions"]["skills"] = [*old_skills, "mcp-finder", "mcp-install"]
@@ -263,8 +329,28 @@ def ensure_home(override: str | Path | None = None) -> Path:
                     manager["capabilities"]["mcp.install"] = 1.0
                     manager["responsibilities"] = ("从 skills.sh、SkillsMP 和 ClawHub 搜索 Skill，从官方 MCP Registry 搜索可用的 stdio MCP；"
                                                    "比较候选的适用性、来源和依赖，用户要求安装时走审批。用户要新建 Skill 时使用 skill-creator。安装后不自动授权好友使用。")
+                if manager.get("name") == "小技":
+                    manager["name"] = "能力拓展工程师"
+                if manager.get("role") in {"Skill 搜索、评估、安装与创建", "Skill 与 MCP 搜索、评估、安装，以及 Skill 创建"}:
+                    manager["role"] = "Tool、Skill、MCP 与 Workflow 能力拓展"
+                old_responsibility = "从 skills.sh、SkillsMP 和 ClawHub 搜索 Skill，从官方 MCP Registry 搜索可用的 stdio MCP；比较候选的适用性、来源和依赖，用户要求安装时走审批。用户要新建 Skill 时使用 skill-creator。安装后不自动授权好友使用。"
+                if manager.get("responsibilities") == old_responsibility:
+                    manager["responsibilities"] = "先查询已有能力；为任务搜索、比较和安装 Skill 与 MCP，缺少适用来源时创建 Skill 或本地 MCP；按需求逐项实现真实的 Tool 脚本或 Workflow 配置，并完成验证。每项创建或安装都按工具策略审批；只报告已成功的能力，不自行授权给其他好友。"
+                manager_tools = list(manager.get("tools", []))
+                if "provision_ability" not in manager_tools:
+                    manager["tools"] = [*manager_tools, "provision_ability"]
+                manager["capabilities"]["tools.create"] = 1.0
+                manager["capabilities"]["workflows.create"] = 1.0
+                if manager.as_string() != original:
                     from futurework.abilities.tools.management import atomic_text
                     atomic_text(manager_file, tomlkit.dumps(manager))
+            connector_file = target_dir / "agent_connector.toml"
+            if connector_file.is_file():
+                connector = tomlkit.parse(connector_file.read_text(encoding="utf-8"))
+                if connector.get("name") == "小桥":
+                    connector["name"] = "Agent 集成工程师"
+                    from futurework.abilities.tools.management import atomic_text
+                    atomic_text(connector_file, tomlkit.dumps(connector))
         if category == "friends":
             for definition in target_dir.glob("*.toml"):
                 doc = tomlkit.parse(definition.read_text(encoding="utf-8"))
@@ -288,6 +374,7 @@ def ensure_home(override: str | Path | None = None) -> Path:
 
     migrate_identity_profiles(home)
     MemoryStore(home).ensure_profiles()
+    refresh_builtin_job_profiles(home)
     from futurework.environment import ensure_environment_file, load_environment
 
     ensure_environment_file(home)

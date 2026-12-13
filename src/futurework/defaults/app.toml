@@ -118,42 +118,42 @@ max_model_calls = 16
 capability = "media.image.generate"
 keywords = ["生成图片", "画图", "绘图", "图片生成"]
 title = "图片创作需求与能力检查"
-agent_name = "小T"
+agent_name = "图像工程师"
 agent_role = "图片理解、生成与编辑"
 
 [[planner.rules]]
 capability = "media.image.edit"
 keywords = ["编辑图片", "修改图片", "修图"]
 title = "图片编辑需求与能力检查"
-agent_name = "小T"
+agent_name = "图像工程师"
 agent_role = "图片理解、生成与编辑"
 
 [[planner.rules]]
 capability = "media.image.understand"
 keywords = ["理解图片", "分析图片", "看图"]
 title = "图片理解需求与能力检查"
-agent_name = "小T"
+agent_name = "图像工程师"
 agent_role = "图片理解、生成与编辑"
 
 [[planner.rules]]
 capability = "media.video.generate"
 keywords = ["生成视频", "制作视频", "视频生成"]
 title = "视频创作需求与能力检查"
-agent_name = "小V"
+agent_name = "视频工程师"
 agent_role = "视频理解、生成与编辑"
 
 [[planner.rules]]
 capability = "media.video.edit"
 keywords = ["编辑视频", "剪辑视频", "修改视频"]
 title = "视频编辑需求与能力检查"
-agent_name = "小V"
+agent_name = "视频工程师"
 agent_role = "视频理解、生成与编辑"
 
 [[planner.rules]]
 capability = "media.video.understand"
 keywords = ["理解视频", "分析视频", "看视频"]
 title = "视频理解需求与能力检查"
-agent_name = "小V"
+agent_name = "视频工程师"
 agent_role = "视频理解、生成与编辑"
 
 [[planner.rules]]

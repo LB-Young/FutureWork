@@ -1,4 +1,4 @@
-# 官方 MCP Registry 搜索入口，由小技按需调用。
+# 官方 MCP Registry 搜索入口，由能力拓展工程师按需调用。
 schema_version = 1
 id = "mcp-finder"
 version = "0.0.1"

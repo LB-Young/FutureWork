@@ -167,7 +167,7 @@ def test_assistant_directory_tool_reads_current_friends_and_teams(tmp_path, monk
     service = SimpleNamespace(database=client.app.state.database, config=client.app.state.config,
                               config_store=ConfigStore(home))
     image_matches = json.loads(directory_handler.run({"query": "生成图片", "top_k": 2}, service))
-    assert image_matches["matches"][0]["name"] == "小T"
+    assert image_matches["matches"][0]["name"] == "图像工程师"
     assert len(image_matches["matches"]) == 2
     new_friend = json.loads(directory_handler.run({"query": "分析数据", "target_kind": "agent", "top_k": 1}, service))
     assert new_friend["matches"][0]["id"] == friend["id"]
@@ -186,7 +186,7 @@ def test_assistant_searches_before_delegating_to_a_fixed_friend(tmp_path, monkey
 
     async def fake_generate(self, request):
         if "你的名字是小未" not in request.messages[0]["content"]:
-            return ModelResult("小T已完成图片方案。")
+            return ModelResult("图像工程师已完成图片方案。")
         if request.messages[-1]["role"] == "tool":
             outcome = json.loads(request.messages[-1]["content"])
             if "matches" in outcome:
@@ -194,7 +194,7 @@ def test_assistant_searches_before_delegating_to_a_fixed_friend(tmp_path, monkey
                 calls.append(("searched", chosen["id"]))
                 return ModelResult(tool_calls=[ToolCall("delegate", "delegate_task", {
                     "request": "生成图片", "target_kind": "agent", "target_id": chosen["id"]})])
-            return ModelResult("图片任务已交给小T并完成。")
+            return ModelResult("图片任务已交给图像工程师并完成。")
         calls.append(("search", None))
         return ModelResult(tool_calls=[ToolCall("directory", "find_friends_and_teams", {
             "query": "生成图片", "target_kind": "agent", "top_k": 2})])

@@ -30,7 +30,7 @@ def test_new_home_installs_multimedia_and_user_ability_directories(tmp_path):
     assert {path.stem for path in (home / "abilities" / "teams").glob("*.toml")} == {"multimedia"}
     assert not (home / "teams").exists()
     bootstrap = TestClient(create_app(home)).get("/api/v1/bootstrap").json()
-    assert {agent["name"] for agent in bootstrap["agents"]} == {"小T", "小V", "Codex", "OpenClaw", "Claude Code", "小技", "小桥"}
+    assert {agent["name"] for agent in bootstrap["agents"]} == {"图像工程师", "视频工程师", "Codex", "OpenClaw", "Claude Code", "能力拓展工程师", "Agent 集成工程师"}
     assert [group["name"] for group in bootstrap["groups"]] == ["媒体群"]
     skill_root = files("futurework").joinpath("abilities", "skills")
     assert {path.name for path in skill_root.iterdir() if path.joinpath("SKILL.md").is_file()} == {"skill-creator", "dynamic_plan", "skill-finder", "skill-install", "mcp-finder", "mcp-install", "external-agent-discovery", "external-agent-connect"}
@@ -40,7 +40,7 @@ def test_new_home_installs_multimedia_and_user_ability_directories(tmp_path):
     assert config["agent_extensions"]["assistant"]["skills"] == ["dynamic_plan"]
     assert set(config["agent_extensions"]["skill_manager"]["skills"]) == {"skill-creator", "skill-finder", "skill-install", "mcp-finder", "mcp-install"}
     manager = next(item for item in config["agents"]["seed"] if item["id"] == "skill_manager")
-    assert manager["tools"] == ["load_skill"]
+    assert manager["tools"] == ["load_skill", "provision_ability"]
     assert {"skill_create", "skill_find", "skill_install", "mcp_find", "mcp_install"}.issubset(
         AgentRun.from_records(manager, [], config).tools)
     agents = [{**item, "status": "active"} for item in config["agents"]["seed"]]
@@ -55,8 +55,48 @@ def test_existing_assistant_gets_creation_tools_without_losing_grants(tmp_path):
     path.write_text(source.replace('"manage_friend", "manage_team", ', ''), encoding="utf-8")
     ensure_home(home)
     config = load_config(home)
-    assert {"delegate_task", "manage_friend", "manage_team", "provision_ability", "calculator"}.issubset(
+    assert {"delegate_task", "manage_friend", "manage_team", "calculator"}.issubset(
         set(config["assistant"]["tools"]))
+    assert "provision_ability" not in config["assistant"]["tools"]
+
+
+def test_existing_job_profiles_are_renamed_without_replacing_custom_notes(tmp_path):
+    home = ensure_home(tmp_path / "home")
+    for agent_id, current_name, previous_name in (("image", "图像工程师", "小T"),
+                                                   ("video", "视频工程师", "小V")):
+        definition = home / "abilities/friends" / f"{agent_id}.toml"
+        definition.write_text(definition.read_text().replace(f'name = "{current_name}"', f'name = "{previous_name}"'))
+        identity = home / "memory/agents" / agent_id / "profile.md"
+        identity.write_text(identity.read_text().replace(f"# {current_name}", f"# {previous_name}") +
+                            "\n用户自定义补充。\n")
+    planner = home / "app.toml"
+    planner.write_text(planner.read_text().replace('agent_name = "图像工程师"', 'agent_name = "小T"')
+                       .replace('agent_name = "视频工程师"', 'agent_name = "小V"'))
+    manager_file = home / "abilities/friends/skill_manager.toml"
+    manager_file.write_text(manager_file.read_text().replace('name = "能力拓展工程师"', 'name = "小技"')
+                            .replace('"load_skill", "provision_ability"', '"load_skill"'))
+    connector_file = home / "abilities/friends/agent_connector.toml"
+    connector_file.write_text(connector_file.read_text().replace('name = "Agent 集成工程师"', 'name = "小桥"'))
+    profile = home / "memory/agents/skill_manager/profile.md"
+    profile.write_text(profile.read_text().replace("# 能力拓展工程师", "# 小技") + "\n用户补充的工作习惯。\n")
+    assistant = home / "agents/assistant.toml"
+    assistant.write_text(assistant.read_text().replace('"manage_team", ', '"manage_team", "provision_ability", '))
+    ensure_home(home)
+    config = load_config(home)
+    manager = next(item for item in config["agents"]["seed"] if item["id"] == "skill_manager")
+    assert manager["name"] == "能力拓展工程师"
+    assert "provision_ability" in manager["tools"]
+    assert "provision_ability" not in config["assistant"]["tools"]
+    assert "# 能力拓展工程师" in profile.read_text()
+    assert "用户补充的工作习惯" in profile.read_text()
+    assert "# Agent 集成工程师" in (home / "memory/agents/agent_connector/profile.md").read_text()
+    assert "# 图像工程师" in (home / "memory/agents/image/profile.md").read_text()
+    assert "# 视频工程师" in (home / "memory/agents/video/profile.md").read_text()
+    assert "用户自定义补充" in (home / "memory/agents/image/profile.md").read_text()
+    assert 'agent_name = "图像工程师"' in planner.read_text()
+    assert 'agent_name = "视频工程师"' in planner.read_text()
+    assert {item["name"] for item in config["agents"]["seed"] if item["id"] in {"image", "video"}} == {
+        "图像工程师", "视频工程师"}
     assert {"manage_friend", "manage_team"}.issubset(
         set(config["tool_execution"]["require_approval_for"]))
 
@@ -219,7 +259,7 @@ def test_every_agent_sees_user_profile_and_skill_manager_gets_creator(tmp_path):
 
         async def generate(self, request):
             assert "中文简答" in request.messages[0]["content"]
-            if "你的名字是小技" in request.messages[0]["content"]:
+            if "你的名字是能力拓展工程师" in request.messages[0]["content"]:
                 assert "创建 FutureWork Skill" in request.messages[0]["content"]
                 assert "当前团队 Agent 好友" not in request.messages[0]["content"]
                 assert "skill_create" in {item["function"]["name"] for item in request.tools}
@@ -230,7 +270,7 @@ def test_every_agent_sees_user_profile_and_skill_manager_gets_creator(tmp_path):
 
     runtime = AgentRuntime(config, model_gateway=Gateway())
     for item_id in ("assistant", "image", "skill_manager"):
-        agent = {"id": item_id, "name": {"assistant": "小未", "image": "小T", "skill_manager": "小技"}[item_id],
+        agent = {"id": item_id, "name": {"assistant": "小未", "image": "图像工程师", "skill_manager": "能力拓展工程师"}[item_id],
                  "role": "助理", "model": "default_fast",
                  "tools": config["assistant"]["tools"] if item_id == "assistant" else
                  ["skill_find", "skill_install", "skill_create"] if item_id == "skill_manager" else []}

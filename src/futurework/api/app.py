@@ -254,7 +254,8 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             "ui": config["ui"], "models": config["model"]["available_models"],
             "tools": config["permissions"]["available_tools"],
             "assistant_tools": list(dict.fromkeys([*config["permissions"]["available_tools"],
-                                                     "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "provision_ability", "find_friends_and_teams"])),
+                                                     "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"])),
+            "ability_engineer_tools": list(dict.fromkeys([*config["permissions"]["available_tools"], "provision_ability"])),
             "model_provider": config["model"]["provider"],
             "pending_approval_count": pending_approval_count,
             "extensions": config["installed_extensions"],
@@ -369,14 +370,18 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
 
     @app.get("/api/v1/artifacts/{kind}/{filename}")
     def artifact(kind: str, filename: str):
-        """Expose only generated media and edited output files to the local UI."""
-        if kind not in {"media", "outputs"} or filename != Path(filename).name or not filename:
+        """Expose generated media and validated uploads to the local conversation UI."""
+        if kind not in {"media", "outputs", "uploads"} or filename != Path(filename).name or not filename:
             raise HTTPException(404, "artifact not found")
-        root = user_home / "data" / "media" if kind == "media" else user_home / "workspace" / "outputs"
+        if kind == "uploads" and not re.fullmatch(r"[0-9a-f]{32}\.(?:png|jpg|webp|gif|mp4|mov|webm)", filename):
+            raise HTTPException(404, "artifact not found")
+        root = {"media": user_home / "data" / "media", "outputs": user_home / "workspace" / "outputs",
+                "uploads": user_home / "workspace" / "uploads"}[kind]
         path = (root / filename).resolve()
         if not path.is_relative_to(root.resolve()) or not path.is_file():
             raise HTTPException(404, "artifact not found")
-        return FileResponse(path, filename=filename, content_disposition_type="inline")
+        return FileResponse(path, filename=filename, content_disposition_type="inline",
+                            headers={"X-Content-Type-Options": "nosniff"})
 
     @app.post("/api/v1/conversations/{conversation_id}/messages", status_code=202)
     async def send_message(conversation_id: str, body: MessageInput):

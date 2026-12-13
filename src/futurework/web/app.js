@@ -20,15 +20,7 @@ let composingMessage = false;
 let lastCompositionEnd = -Infinity;
 const $ = (selector) => document.querySelector(selector);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
-const renderMessageText = (value) => String(value ?? '').split(/(https:\/\/[^\s<>"']+|\/api\/v1\/artifacts\/(?:media|outputs)\/[A-Za-z0-9_.-]+)/g).map((part) => {
-  if (!part.startsWith('https://') && !part.startsWith('/api/v1/artifacts/')) return escapeHtml(part);
-  const safe = escapeHtml(part);
-  const image = /\.(png|jpe?g|webp|gif)(?:\?[^\s]*)?$/i.test(part);
-  const video = /\.mp4(?:\?[^\s]*)?$/i.test(part);
-  return image ? `<a href="${safe}" target="_blank" rel="noopener noreferrer"><img src="${safe}" alt="生成的图片" style="max-width:100%;max-height:320px;border-radius:9px"></a>`
-    : video ? `<video controls src="${safe}" style="max-width:100%;max-height:320px;border-radius:9px"></video>`
-    : `<a href="${safe}" target="_blank" rel="noopener noreferrer">${safe}</a>`;
-}).join('');
+const renderMessageText = (value) => window.FutureWorkMessages.render(value);
 const itemById = (id) => [...agents, ...groups].find((item) => item.id === id);
 const avatar = (item, className = '') => `<span class="avatar ${className}" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</span>`;
 
@@ -121,7 +113,7 @@ function renderChat() {
     const approvalCard = message.approval ? `<div class="task-card"><span class="task-card-label">待我审批</span><h4>${escapeHtml(message.approval_description)}</h4><button class="approve-action" data-approval="${message.approval_id}" data-decision="approve">批准</button><button class="approve-action" data-approval="${message.approval_id}" data-decision="reject" style="margin-left:15px;color:#a08373">拒绝</button></div>` : '';
     const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${escapeHtml(message.task_id)}">查看任务分派</button><button class="task-cancel" data-task="${escapeHtml(message.task_id)}">终止任务</button></div>` : '';
     const deliveryCard = message.deliveryError ? `<div class="delivery-error">发送状态尚未确认 <button class="retry-message" data-message="${escapeHtml(message.client_message_id)}">用同一消息 ID 重试</button></div>` : '';
-    return `<div class="message-row ${own ? 'mine' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble">${renderMessageText(message.text)}${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
+    return `<div class="message-row ${own ? 'mine' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble"><div class="message-content">${renderMessageText(message.text)}</div>${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
   }).join('');
   document.querySelectorAll('.approve-action').forEach((button) => button.addEventListener('click', () => decideApproval(button.dataset.approval, button.dataset.decision)));
   document.querySelectorAll('.task-action').forEach((button) => button.addEventListener('click', () => viewTask(button.dataset.task)));
@@ -139,7 +131,7 @@ function renderActivity() {
   $('#activityList').innerHTML = activity.length ? activity.map((entry) => {
     const item = itemById(entry.id);
     if (!item) return '';
-    return `<button class="activity-card" data-activity="${entry.id}"><div class="card-top">${avatar(item)}<span class="card-title"><strong>${escapeHtml(item.name)}${entry.unread ? '<span class="unread-dot"></span>' : ''}</strong><small>${entry.kind === 'group' ? '协作群聊' : escapeHtml(item.role)}</small></span><span class="card-time">${formatTime(entry.time)}</span></div><p>${escapeHtml(entry.text)}</p><div class="card-footer"><span>${entry.kind === 'group' ? escapeHtml(item.role) : 'Agent 好友'}</span><span class="${entry.approval_count ? 'approval-status' : 'status'}">${entry.approval_count ? '● ' : ''}${escapeHtml(entry.status)}</span></div></button>`;
+    return `<button class="activity-card" data-activity="${entry.id}"><div class="card-top">${avatar(item)}<span class="card-title"><strong>${escapeHtml(item.name)}${entry.unread ? '<span class="unread-dot"></span>' : ''}</strong><small>${entry.kind === 'group' ? '协作群聊' : escapeHtml(item.role)}</small></span><span class="card-time">${formatTime(entry.time)}</span></div><p>${escapeHtml(window.FutureWorkMessages.preview(entry.text))}</p><div class="card-footer"><span>${entry.kind === 'group' ? escapeHtml(item.role) : 'Agent 好友'}</span><span class="${entry.approval_count ? 'approval-status' : 'status'}">${entry.approval_count ? '● ' : ''}${escapeHtml(entry.status)}</span></div></button>`;
   }).join('') : `<div class="empty-state">${approvalOnly ? '没有待审批事项 ✦' : '暂无对话'}</div>`;
   document.querySelectorAll('[data-activity]').forEach((button) => button.addEventListener('click', () => selectConversation(button.dataset.activity)));
   $('#allFilter').classList.toggle('active', !approvalOnly);
@@ -238,7 +230,8 @@ function openSettings() {
   $('#modelSelect').innerHTML = bootstrap.models.map((model) => `<option>${escapeHtml(model)}</option>`).join('');
   $('#modelSelect').value = agent.model;
   $('#approvalToggle').checked = agent.approval;
-  $('#toolToggles').innerHTML = (agent.id === 'assistant' ? bootstrap.assistant_tools : bootstrap.tools).map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-tool="${escapeHtml(tool)}" ${agent.tools.includes(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
+  const configurableTools = agent.id === 'assistant' ? bootstrap.assistant_tools : agent.id === 'skill_manager' ? bootstrap.ability_engineer_tools : bootstrap.tools;
+  $('#toolToggles').innerHTML = configurableTools.map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-tool="${escapeHtml(tool)}" ${agent.tools.includes(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
   for (const [kind, container] of [['skills', 'skillToggles'], ['workflows', 'workflowToggles'], ['mcp', 'mcpToggles']]) {
     const ids = [...new Set((bootstrap.extensions?.[kind] || []).map((path) => {
       const parts = path.split('/');
@@ -320,7 +313,7 @@ async function createAgent() {
   const missing = $('#newAgentNeeds').value.trim();
   try {
     if (missing) {
-      const prompt = `请创建一位 Agent 好友，名称：${name}；职责：${role}；模型：${abilities.model}。已选能力：Tool ${abilities.tools.join('、') || '无'}；Skill ${abilities.skills.join('、') || '无'}；Workflow ${abilities.workflows.join('、') || '无'}；MCP ${abilities.mcp.join('、') || '无'}。还需要补齐：${missing}。请先检查本机能力，缺少 Skill 时委派小技搜索、比较、安装或创建；缺少 Tool、MCP、Workflow 时逐项生成并申请审批。全部可用后再创建好友并赋予相应权限；失败时说明未完成的能力。`;
+      const prompt = `请创建一位 Agent 好友，名称：${name}；职责：${role}；模型：${abilities.model}。已选能力：Tool ${abilities.tools.join('、') || '无'}；Skill ${abilities.skills.join('、') || '无'}；Workflow ${abilities.workflows.join('、') || '无'}；MCP ${abilities.mcp.join('、') || '无'}。还需要补齐：${missing}。请委派能力拓展工程师先查询本机能力，搜索、安装或逐项创建缺失的 Tool、Skill、MCP、Workflow，并完成审批与验证。确认能力可用后再创建好友并赋予相应权限；失败时说明未完成的能力。`;
       closeOverlays();
       await selectConversation('assistant');
       const clientMessageId = crypto.randomUUID();
@@ -425,7 +418,9 @@ $('#imageInput').addEventListener('change', async (event) => {
     const isVideo = file.type.startsWith('video/');
     const uploaded = await api(isVideo ? '/videos' : '/images', {method: 'POST', body: JSON.stringify({filename: file.name, media_type: file.type, data_base64: base64})});
     const field = $('#messageInput');
-    field.value += `${field.value ? '\n' : ''}${isVideo ? '视频' : '图片'}：${uploaded.path}。请使用 ${isVideo ? 'video_analyze' : 'image_analyze'} 工具分析。`;
+    const filename = uploaded.path.split('/').at(-1);
+    const preview = `/api/v1/artifacts/uploads/${encodeURIComponent(filename)}`;
+    field.value += `${field.value ? '\n\n' : ''}${isVideo ? '视频' : '图片'}：${uploaded.path}。请使用 ${isVideo ? 'video_analyze' : 'image_analyze'} 工具分析。\n\n${isVideo ? `[查看上传视频](${preview})` : `![上传图片](${preview})`}`;
     field.focus();
   } catch (error) { showToast(error.message); }
   finally { event.target.value = ''; }

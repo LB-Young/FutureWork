@@ -21,7 +21,7 @@
 
 `pip install -e .` 负责安装包和命令入口。**首次执行 `futurework init` 或 `futurework serve` 时自动创建 `~/.FutureWork/`**；`serve` 内部先执行幂等初始化，再加载配置。这样普通安装、可编辑安装和升级都遵循相同规则，安装器不会在构建阶段改写用户目录。`futurework init` 用于希望启动前先检查或手工编辑配置的用户；`futurework paths` 显示实际路径。用 `FUTUREWORK_HOME` 或 `--home` 指定另一目录时，初始化和读取都只作用于该目录。
 
-当前实现将内置能力统一放在 `abilities/`，包含 `tools`、`skills`、`mcp`、`workflows`、`friends`、`teams` 六类。全新用户目录预置小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群；旧 `~/.futurework` 存在且新目录缺失时先复制，再补齐缺失文件。用户侧也创建 `abilities/` 同样的六类目录，新增好友/群配置参与启动加载。**唯一内置 Skill 是 `skill-creator`**，默认加载到小未，调用 `skill_create` 时仍需审批；动态计划由 `manage_plan` 工具承担。`user.md` 初始为空，所有 Agent 提示词读取至多 500 字；模型可通过受限工具追加明确的用户事实。定时任务由 `manage_schedule` 的 `create/list` 操作管理，创建与查询分别执行审批和重试策略；数据保存在 `data/schedules/`，服务运行时轮询。图片好友已接通图片上传、视觉模型和媒体工具；视频好友已接通文生视频、关键帧理解和本地裁剪缩放工具。声明式 Agent Workflow 和本机 MCP stdio 工具已接入，权限仍由好友配置和工具审批层控制。
+当前实现将内置能力统一放在 `abilities/`，包含 `tools`、`skills`、`mcp`、`workflows`、`friends`、`teams` 六类。全新用户目录预置小未、图像工程师、视频工程师、Codex、OpenClaw、Claude Code 和媒体群；旧 `~/.futurework` 存在且新目录缺失时先复制，再补齐缺失文件。用户侧也创建 `abilities/` 同样的六类目录，新增好友/群配置参与启动加载。**唯一内置 Skill 是 `skill-creator`**，默认加载到小未，调用 `skill_create` 时仍需审批；动态计划由 `manage_plan` 工具承担。`user.md` 初始为空，所有 Agent 提示词读取至多 500 字；模型可通过受限工具追加明确的用户事实。定时任务由 `manage_schedule` 的 `create/list` 操作管理，创建与查询分别执行审批和重试策略；数据保存在 `data/schedules/`，服务运行时轮询。图片好友已接通图片上传、视觉模型和媒体工具；视频好友已接通文生视频、关键帧理解和本地裁剪缩放工具。声明式 Agent Workflow 和本机 MCP stdio 工具已接入，权限仍由好友配置和工具审批层控制。
 
 首次初始化只复制缺失的内置示例，不覆盖用户已有 TOML、Skill、Workflow、MCP 或记忆。旧版本升级不自动重置用户配置；需要迁移时先备份、校验 schema，再原子写入。用户目录权限默认仅当前用户可读写。初始化失败时给出具体文件路径和原因，不允许带着半套配置启动。
 
@@ -92,7 +92,7 @@ FutureWork/
 │       └── agents/                  # 可选长提示词；由 Agent TOML 显式引用
 ├── extensions/
 │   ├── abilities/                   # 随应用版本发布；代码审查后入库
-│   │   ├── friends/                 # 小T、小V、外接 Agent 等好友配置
+│   │   ├── friends/                 # 图像工程师、视频工程师、外接 Agent 等好友配置
 │   │   ├── teams/                   # 媒体群等内置群配置
 │   │   ├── tools/
 │   │   │   ├── calculator/
@@ -447,7 +447,7 @@ Web / App / API / CLI → RunParams → TaskFactory → TaskRuntime
 
 **当前实现：** 用户可在 Agent TOML 的 `[execution]` 指定 `native`、`cli`、`process` 或 `http`，由 `agent_backends.toml` 的 profile 提供命令、输出解析、端点和限制。Codex、OpenClaw、Claude Code 都是 `cli`，执行代码不按产品名分支。AgentRuntime 将非 native 好友交给后端注册表；私聊、Swarm 群和任务步骤都复用这条分派链。`process` 可用 JSONL 协议将审批请求交给 FutureWork 并接收决定；普通 CLI 与 HTTP 仍只返回最终文本，不能转发内部审批。OS 级沙箱、持久事件、取消和副作用确认仍是后续目标。
 
-OpenClaw、Codex、Claude Code、自编 Agent 和垂直领域 Agent 都作为配置驱动的好友接入；默认初始化包括小未、小T、小V、Codex、OpenClaw、Claude Code 和媒体群。好友的身份、能力、权限和长期人物介绍仍放 `~/.FutureWork/abilities/friends/<id>.toml` 与 `~/.FutureWork/memory/agents/<id>/profile.md`（用户 `abilities/friends/` 使用相同 schema）。外部 Agent 是执行后端，**不是模型 provider**；内置好友仍以 `execution.kind = "native"` 走现有 AgentRuntime/ModelGateway。TaskRuntime 统一路由到 AgentRuntime 或 TeamRuntime，各会话的 ScopeKey 不因后端不同而变化，小未可以按能力分派，群成员也可以使用外部后端。
+OpenClaw、Codex、Claude Code、自编 Agent 和垂直领域 Agent 都作为配置驱动的好友接入；默认初始化包括小未、图像工程师、视频工程师、Codex、OpenClaw、Claude Code 和媒体群。好友的身份、能力、权限和长期人物介绍仍放 `~/.FutureWork/abilities/friends/<id>.toml` 与 `~/.FutureWork/memory/agents/<id>/profile.md`（用户 `abilities/friends/` 使用相同 schema）。外部 Agent 是执行后端，**不是模型 provider**；内置好友仍以 `execution.kind = "native"` 走现有 AgentRuntime/ModelGateway。TaskRuntime 统一路由到 AgentRuntime 或 TeamRuntime，各会话的 ScopeKey 不因后端不同而变化，小未可以按能力分派，群成员也可以使用外部后端。
 
 ```text
 Assistant/Direct/Group Runtime -> AgentExecutor.run(AgentRunSpec)
@@ -555,7 +555,7 @@ FutureWork 的 SQLite 时间线和分作用域 JSONL/Markdown 是权威记录；
 
 **两种 Runtime 的用法：** `AgentRuntime` 按小未或好友的配置解析扩展；小未个人会话可通过 `delegate_task` 发起协作。`TeamRuntime` 解析群级 Workflow/共享 Skill，再按成员各自权限解析 Tool/MCP。群配置的允许列表是上限，不会把某成员缺少的权限补给他。Workflow 步骤通过 AgentRuntime 或 TeamRuntime 执行，所有外部副作用均需对应审批。
 
-内置 Tool 提供计算器、文件操作、媒体处理、记忆检索、动态计划和 Skill 创建等能力；内置 Skill 仅保留 `skill-creator`。其他 Skill 由用户创建或安装，并在 Agent 配置中显式启用。内置 Workflow 的产品发布示例只引用小T和小V；MCP 先提供连接模板与客户端适配，实际外部服务器由用户连接后启用。每个内置包仍有独立 manifest、版本和测试。
+内置 Tool 提供计算器、文件操作、媒体处理、记忆检索、动态计划和 Skill 创建等能力；内置 Skill 仅保留 `skill-creator`。其他 Skill 由用户创建或安装，并在 Agent 配置中显式启用。内置 Workflow 的产品发布示例只引用图像工程师和视频工程师；MCP 先提供连接模板与客户端适配，实际外部服务器由用户连接后启用。每个内置包仍有独立 manifest、版本和测试。
 
 Workflow 使用声明式 DAG，例如：
 

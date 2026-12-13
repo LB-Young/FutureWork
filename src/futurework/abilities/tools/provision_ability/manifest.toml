@@ -1,4 +1,4 @@
-# 小未在创建好友前补齐缺失的本地 Tool、MCP 或 Workflow；创建需逐项审批。
+# 能力拓展工程师查询已有能力，补齐缺失的本地 Tool、MCP 或 Workflow；创建需逐项审批。
 schema_version = 1
 id = "provision_ability"
 version = "0.0.1"

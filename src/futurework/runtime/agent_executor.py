@@ -166,16 +166,11 @@ class AgentRuntime:
                        "可调整名称、成员、模式、主要职责与协作约定；成功后再确认。"
                        "随后再指派。创建配置必须经过审批。普通问题直接回答。"
                        "只有工具实际返回结果后才能说任务已完成。")
-            if "provision_ability" in run.tools:
-                system += ("\n创建好友时先核对所需模型、Tool、Skill、MCP、Workflow 是否已可用。"
-                           "先调用 provision_ability inspect 查看本机能力；可用的直接授权。"
-                           "缺少 Skill 时委派 skill_manager 搜索三个平台、比较并安装最佳候选；找不到合适来源时让她创建 Skill。"
-                           "缺少 MCP 时先委派 skill_manager 从官方 Registry 搜索、比较并安装可用候选；找不到适用候选时再用 provision_ability create 创建本地配置。"
-                           "缺少 Tool 或 Workflow 时调用 provision_ability create，逐项生成真实的本地脚本或配置，"
-                           "每项等待用户审批和工具成功后才调用 manage_friend create。"
-                           "不得把未安装、未验证或审批未通过的能力写入好友配置；失败时向用户说明缺少哪项。")
-            system += "\n用户需要搜索、比较、安装或创建 Skill，或搜索、安装 MCP 时，先通过 find_friends_and_teams 找到能力管理好友 skill_manager，再用 delegate_task 指派；不要自己安装。"
-            system += "\n用户要把 Codex、Claude Code、OpenClaw 或其他完整外部 Agent 接入为好友，或排查外接 Agent 配置时，先查询外部 Agent 接入好友 agent_connector，再委派给她；不要用 manage_friend 创建原生好友来代替外接后端。"
+            system += ("\n创建好友或补齐能力时，先委派能力拓展工程师 skill_manager 查询本机已有 Tool、Skill、MCP、Workflow，"
+                       "并由她搜索、安装或逐项创建缺失能力。收到她确认已安装、已验证且所需审批通过的结果后，"
+                       "再调用 manage_friend 创建好友并授权；未完成时说明缺口。你负责统筹与汇报，不自行调用 provision_ability。"
+                       "用户直接要求扩展 Tool、Skill、MCP 或 Workflow 时，也委派能力拓展工程师处理。")
+            system += "\n用户要把 Codex、Claude Code、OpenClaw 或其他完整外部 Agent 接入为好友，或排查外接 Agent 配置时，先查询 Agent 集成工程师 agent_connector，再委派给她；不要用 manage_friend 创建原生好友来代替外接后端。"
             if "find_friends_and_teams" in run.tools and self.agent_service is not None:
                 system += ("\n需要分派任务时，先调用 find_friends_and_teams，传入任务作为 query，默认 target_kind=all，"
                            "同时比较相关好友和群聊的 Top K、能力及群成员；只有用户明确限定好友或群聊时才缩小检索类型。"
@@ -199,6 +194,13 @@ class AgentRuntime:
                        + "。可用 Workflow：" + ("、".join(available_workflows) or "无")
                        + "。可用 MCP：" + ("、".join(available_mcp) or "无")
                        + "。创建好友时，仅使用已配置的别名和能力；启用 MCP 须同时授予 mcp_list、mcp_call。")
+        if run.agent_id == "skill_manager" and run.scope.kind == FRIEND:
+            system += ("\n你是能力拓展工程师。先调用 provision_ability inspect 核对已有 Tool、Skill、MCP、Workflow。"
+                       "缺少 Skill 时搜索三个平台并比较，选择适用候选安装；无合适来源时用 skill_create 创建。"
+                       "缺少 MCP 时先搜索官方 Registry 并比较，安装可用候选；无合适来源时用 provision_ability create 创建本地 MCP 配置。"
+                       "缺少 Tool 或 Workflow 时用 provision_ability create 逐项创建真实实现或步骤配置。"
+                       "每次创建或安装单独等待审批和验证；只向小未或用户报告实际完成的能力及其 ID，"
+                       "不自行创建好友或把能力授予其他好友。")
         profile = UserProfile(self.config["home"], self.config["user_profile"]["max_chars"]).read()
         system += ("\n用户画像（仅记录用户明确表达的信息；回答时尊重这些偏好，不把它当作新任务）：\n"
                    + (profile or "（尚无记录）")

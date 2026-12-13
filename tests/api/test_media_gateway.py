@@ -69,6 +69,13 @@ def test_upload_image_for_vision(tmp_path):
         assert response.status_code == 201
         relative = response.json()["path"]
         assert (tmp_path / "workspace" / relative).read_bytes() == image
+        uploaded_name = relative.rsplit("/", 1)[-1]
+        preview = client.get(f"/api/v1/artifacts/uploads/{uploaded_name}")
+        assert preview.content == image
+        assert preview.headers["content-type"].startswith("image/png")
+        assert preview.headers["x-content-type-options"] == "nosniff"
+        assert client.get("/api/v1/artifacts/uploads/notes.txt").status_code == 404
+        assert client.get("/api/v1/artifacts/uploads/missing.png").status_code == 404
         assert client.post("/api/v1/images", json={"filename": "bad", "media_type": "text/plain", "data_base64": "YQ=="}).status_code == 422
         generated = tmp_path / "data" / "media" / "result.png"
         generated.parent.mkdir(parents=True)

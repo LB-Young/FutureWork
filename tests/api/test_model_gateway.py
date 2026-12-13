@@ -80,7 +80,7 @@ def test_malformed_provider_output_is_kept_in_scoped_trace(tmp_path, monkeypatch
         transport=httpx.MockTransport(lambda request: httpx.Response(200, text='{"unexpected":"bad"}')),
         **kwargs))
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only-key")
-    agent = {"id": "image", "name": "小T", "role": "图片", "model": "default_fast", "tools": []}
+    agent = {"id": "image", "name": "图像工程师", "role": "图片", "model": "default_fast", "tools": []}
     with pytest.raises(ModelResponseError):
         asyncio.run(respond(agent, [{"from": "me", "text": "请描述"}], config))
     path = home / "memory" / "agents" / "image" / "model_calls.jsonl"
