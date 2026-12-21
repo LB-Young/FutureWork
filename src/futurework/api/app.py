@@ -28,8 +28,10 @@ from futurework.runtime.task_runtime import RequestConflict, TaskRuntime
 from futurework.services.agent_service import AgentService, AgentServiceError
 from futurework.services.group_service import GroupService, GroupServiceError
 from futurework.services.message_service import MessageService
+from futurework.services.model_config_service import ModelConfigService
 from futurework.workers.task_worker import TaskRecoveryWorker
 from futurework.kinds import ASSISTANT, FRIEND, TEAM, CONTROLLED
+from futurework.integrations.model_gateway.local_discovery import LocalModelDiscovery
 
 
 def new_id() -> str:
@@ -64,6 +66,28 @@ class AgentPatch(BaseModel):
 
 class DecisionInput(BaseModel):
     decision: str
+
+
+class ProviderInput(BaseModel):
+    id: str
+    adapter: str = "openai_chat"
+    base_url: str
+    api_key: str = ""
+    approve_key_change: bool = False
+
+
+class ModelConfigInput(BaseModel):
+    alias: str
+    provider: str
+    remote_id: str
+    context_window: int
+    max_output_tokens: int
+    supports_tools: bool = True
+    model_type: str = "text"
+
+
+class DefaultModelInput(BaseModel):
+    alias: str
 
 
 class GroupInput(BaseModel):
@@ -124,9 +148,11 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
                *, include_web: bool = True, source: str = "web") -> FastAPI:
     user_home = ensure_home(home)
     config = load_config(user_home)
+    local_models = LocalModelDiscovery(config, user_home)
     config_store = ConfigStore(user_home)
     database = Database(database_path(config, user_home, Path(db_path) if db_path else None))
     database.initialize(config)
+    model_service = ModelConfigService(user_home, config, database)
     memory_store = MemoryStore(user_home, config["memory"], config["ui"]["assistant_name"])
     memory_store.ensure_profiles()
     with database.transaction() as connection:
@@ -246,12 +272,17 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         return {"status": "ok", "model_provider": config["model"]["provider"]}
 
     @app.get("/api/v1/bootstrap")
-    def bootstrap():
+    async def bootstrap():
+        await local_models.refresh()
         pending_approval_count = len(database.inbox(config, "approvals"))
         return {
             "agents": [{**agent, "extensions": config["agent_extensions"].get(agent["id"], {}), "execution_kind": config["agent_execution"].get(agent["id"], {}).get("kind", "native")}
                        for agent in database.agents()], "assistant": agent_service.assistant(), "groups": database.groups(),
             "ui": config["ui"], "models": config["model"]["available_models"],
+            "model_labels": {alias: ("Ollama · " + model["remote_id"] if alias.startswith("ollama_auto_") else
+                                     "LM Studio · " + model["remote_id"] if alias.startswith("lmstudio_auto_") else alias)
+                             for alias, model in config["models"]["models"].items()},
+            "local_model_discovery": local_models.status,
             "tools": config["permissions"]["available_tools"],
             "assistant_tools": list(dict.fromkeys([*config["permissions"]["available_tools"],
                                                      "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"])),
@@ -260,6 +291,53 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             "pending_approval_count": pending_approval_count,
             "extensions": config["installed_extensions"],
         }
+
+    @app.get("/api/v1/models/config")
+    async def model_catalog():
+        await local_models.refresh()
+        return model_service.catalog()
+
+    @app.put("/api/v1/models/providers")
+    def save_model_provider(body: ProviderInput):
+        try:
+            return model_service.save_provider(body.id, body.adapter, body.base_url,
+                                               key=body.api_key, approve_key_change=body.approve_key_change)
+        except PermissionError as error:
+            raise HTTPException(409, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.put("/api/v1/models/aliases")
+    def save_model_alias(body: ModelConfigInput):
+        try:
+            return model_service.save_model(**body.model_dump())
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.delete("/api/v1/models/aliases/{alias}")
+    def delete_model_alias(alias: str):
+        try:
+            return model_service.delete_model(alias)
+        except KeyError as error:
+            raise HTTPException(404, str(error.args[0])) from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.delete("/api/v1/models/providers/{provider_id}")
+    def delete_model_provider(provider_id: str):
+        try:
+            return model_service.delete_provider(provider_id)
+        except KeyError as error:
+            raise HTTPException(404, str(error.args[0])) from error
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.put("/api/v1/models/default")
+    def set_default_model(body: DefaultModelInput):
+        try:
+            return model_service.set_default(body.alias)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @app.get("/api/v1/extensions")
     def extensions():

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>FutureWork</title>
+  <defs>
+    <linearGradient id="fold" x1="21" y1="40" x2="29" y2="15" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0CB799"/><stop offset="1" stop-color="#005450"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="16" y1="28" x2="55" y2="10" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#44F4CE"/><stop offset="1" stop-color="#D6FFE4"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#10272B"/>
+  <path fill="url(#fold)" d="M19 21Q21 13 30 13H35L26 42Q23 50 10 54Z"/>
+  <path fill="url(#wing)" d="M16 32L19 21Q21 11 32 11H56L52 18Q49 24 40 24H28Q20 24 16 32Z"/>
+  <path fill="#58F2C7" d="M14 39Q17 29 28 29H44L40 36Q37 41 29 41H24Q15 41 10 54Z"/>
+</svg>

@@ -1,5 +1,7 @@
 # Ollama 本地模型
 
+启动 Ollama 后刷新 FutureWork 页面，程序会自动读取 `/api/tags` 中的全部已安装模型，并在好友模型下拉框以 `Ollama · 模型名` 展示。发现的模型会追加到 `~/.FutureWork/models.toml`，已有配置不会被覆盖。以下手工配置仍适用于自定义端口、上下文窗口或工具能力。
+
 先安装 Ollama，然后在终端准备模型和服务。若 Ollama 已作为系统服务运行，无需再次执行 `ollama serve`。
 
 ```bash

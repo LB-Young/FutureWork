@@ -1,5 +1,11 @@
 # 模型配置说明
 
+从左侧导航栏底部进入 **设置 → 模型服务**，可以添加或修改平台连接、填写 API 密钥、添加或修改模型别名与参数、设置新建好友的默认模型。现有好友的模型仍在各自的 **配置能力** 中选择。密钥仅保存在本机 `.env`，页面只显示是否已配置，修改时要求明确确认。
+
+页面保存的平台和模型会写入 `~/.FutureWork/models.toml`；默认模型写入 `~/.FutureWork/app.toml`。可以直接修改这两个文件，修改后重启 `futurework serve` 生效。网页保存则会立即更新当前服务。密钥单独存于 `~/.FutureWork/.env`，不会写入模型配置文件。
+
+在模型管理页选择已有模型后可以删除。**正在使用的模型不能删除**：页面显示默认模型、小未、好友或媒体能力等占用来源，服务端也会拒绝删除请求。先在相应配置中换用其他模型，再删除原模型。平台下仍有模型时，平台也不能删除；删除平台不会清除 `.env` 中已有的密钥。
+
 `~/.FutureWork/models.toml` 把**平台连接**和**模型别名**分开。`[providers.<名称>]` 指定协议适配器、接口地址、密钥环境变量；`[models.<别名>]` 指定平台、平台原生模型 ID 和工具能力。Agent 只引用模型别名。`openai_chat` 在 `base_url` 后接 `/chat/completions`，`anthropic_messages` 使用 Messages 协议，`http_provider` 则直接请求完整的 `base_url`。
 
 | 平台或示例 | 默认别名 | 密钥环境变量 |
@@ -14,7 +20,12 @@
 | 智谱 | `zhipu_glm` | `ZHIPU_API_KEY` |
 | OpenRouter | `openrouter_default` | `OPENROUTER_API_KEY` |
 | Ollama | `ollama_local` | 默认不需要 |
+| LM Studio | 自动发现后生成别名 | 默认不需要；启用认证时填写 `LM_STUDIO_API_TOKEN` |
 | vLLM | `vllm_local` | 默认不需要 |
 | 公司 HTTP 代理 | `company_http_local` | `HTTP_PROVIDER_API_KEY`；地址由 `HTTP_PROVIDER_BASE_URL` 提供 |
 
 这些是**可编辑的示例别名**，不是对第三方账号权限或模型可用性的保证。供应商若调整模型名、端点或参数，请修改对应 TOML。可以自行新增符合 OpenAI Chat Completions 协议的平台；`adapter = "openai_chat"` 即可复用现有适配器。公司代理使用上文所述的独立 `http_provider` 格式；其他任意自定义 HTTP 格式仍不支持。请求的超时、重试、温度和默认输出长度由 `~/.FutureWork/app.toml` 的 `[model]` 管理；模型条目还可以单独设置 `temperature`、`max_output_tokens`。图片、视频和视觉模型的当前能力见下文媒体能力说明。
+
+打开网页时，FutureWork 还会查询本机 Ollama 的 `/api/tags` 和 LM Studio 的 `/api/v1/models`，把发现的模型加入好友配置下拉框。发现的模型以 `Ollama · 模型名` 或 `LM Studio · 模型名` 显示；系统会在 `~/.FutureWork/models.toml` 中追加稳定别名和连接配置，供重启后使用，不覆盖已有模型配置。服务关闭或查询失败时，已配置的模型仍可选。网页每 30 秒内最多刷新一次发现结果；`app.toml` 的 `[model_discovery]` 可调整刷新间隔、超时与回退上下文窗口。LM Studio 默认查询 `http://127.0.0.1:1234`，可在 `.env` 中设置 `LM_STUDIO_BASE_URL` 和可选的 `LM_STUDIO_API_TOKEN`。自动发现的上下文窗口只作初值，请按服务实际设置检查 `context_window`；`supports_tools` 按本地服务报告的能力填写。嵌入模型等不支持对话的模型虽然可能出现于目录中，不能用于 Agent 对话。
+
+删除自动发现的模型或平台后，`models.toml` 的 `[discovery]` 会记录排除项，重启和刷新时不会重新加入。若手工删除自动发现条目但没有设置排除项，运行中的本地服务下次刷新时仍会重新发现它；需要恢复网页删除过的条目，可移除对应的 `excluded_aliases` 或 `excluded_providers` 项并重启。

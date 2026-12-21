@@ -4,26 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f8f7" />
+    <link rel="icon" type="image/svg+xml" href="/futurework.svg">
     <title>FutureWork · Agent Team</title>
-    <link rel="stylesheet" href="styles.css?v=20261213-markdown" />
-    <link rel="stylesheet" href="responsive.css?v=20261213-markdown" />
+    <link rel="stylesheet" href="styles.css?v=20261221-fold" />
+    <link rel="stylesheet" href="responsive.css?v=20261221-fold" />
   </head>
   <body>
     <div class="app-shell">
       <nav class="rail" aria-label="主导航">
-        <div class="brand-mark" title="FutureWork">F<span>W</span></div>
-        <button class="rail-button active" id="homeButton" aria-label="工作台" title="工作台">▦</button>
-        <button class="rail-button" id="railAgents" aria-label="Agent 好友" title="Agent 好友">♙</button>
-        <button class="rail-button" id="railGroups" aria-label="群聊" title="群聊">▧</button>
+        <div class="brand-mark" role="img" aria-label="FutureWork" title="FutureWork"><img class="brand-symbol" src="futurework.svg" alt=""></div>
+        <button class="rail-button active" id="homeButton" aria-label="小未对话" title="打开小未对话" aria-current="page"><span class="rail-icon" aria-hidden="true"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C13.2 8.5 15.5 10.8 22 12C15.5 13.2 13.2 15.5 12 22C10.8 15.5 8.5 13.2 2 12C8.5 10.8 10.8 8.5 12 2Z"/></svg></span><span class="rail-label">小未</span></button>
+        <button class="rail-button" id="railAgents" aria-label="好友列表" title="展开或收起好友列表" aria-controls="sidebar" aria-expanded="false"><span class="rail-icon" aria-hidden="true"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0"/></svg></span><span class="rail-label">好友</span></button>
+        <button class="rail-button" id="railGroups" aria-label="群聊列表" title="展开或收起群聊列表" aria-controls="sidebar" aria-expanded="false"><span class="rail-icon" aria-hidden="true"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 8v4a3 3 0 0 1-3 3H8l-5 3v-3.8A3 3 0 0 1 2 12V7a3 3 0 0 1 3-3h7a3 3 0 0 1 3 3v1ZM18 9h1a3 3 0 0 1 3 3v9l-4-3h-6"/></svg></span><span class="rail-label">群聊</span></button>
         <div class="rail-spacer"></div>
-        <div class="rail-avatar" title="我的账号">L</div>
+        <button class="rail-button" id="settingsButton" aria-label="设置" title="打开设置" aria-current="false"><span class="rail-icon" aria-hidden="true"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.7 2.5 2 .9 2.3-1.2 2.8 4-2 2v3.6l2 2-2.8 4-2.3-1.2-2 .9L14 22h-4l-.7-2.5-2-.9L5 19.8l-2.8-4 2-2v-3.6l-2-2 2.8-4 2.3 1.2 2-.9ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z"/></svg></span><span class="rail-label">设置</span></button>
       </nav>
 
-      <aside class="sidebar" id="sidebar" aria-label="好友和群聊">
+      <aside class="sidebar collapsed" id="sidebar" data-view="assistant" aria-label="好友和群聊" aria-hidden="true" inert>
         <div class="sidebar-heading">
           <div>
             <span class="eyebrow">YOUR WORKSPACE</span>
-            <h1>我的团队</h1>
+            <h1 id="sidebarTitle">我的团队</h1>
           </div>
           <button class="icon-button" id="collapseSidebar" aria-label="收起侧边栏" title="收起侧边栏">◀</button>
         </div>
@@ -43,22 +44,21 @@
         <section class="chat-pane" aria-label="聊天区域">
           <header class="chat-header">
             <div class="header-identity"><button class="mobile-menu icon-button" id="mobileMenu" aria-label="打开团队列表">☰</button><div class="avatar assistant-avatar" id="chatAvatar">✦</div><div><h2 id="chatTitle">小未 <span class="assistant-label">个人助理</span></h2><p id="chatSubtitle">在线 · 随时为你协调团队</p></div></div>
-            <div class="header-actions"><button class="quiet-button mobile-activity-button" id="mobileActivityButton">团队消息</button><button class="quiet-button" id="agentSettings" hidden>⚙ 配置能力</button><button class="icon-button" id="chatMore" title="关于此原型">···</button></div>
+            <div class="header-actions"><button class="quiet-button mobile-activity-button" id="mobileActivityButton">团队消息</button><button class="quiet-button mobile-settings-button" id="mobileSettingsButton">⚙ 设置</button><button class="quiet-button" id="agentSettings" aria-label="配置能力" hidden><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4m4 0h10M3 16h10m4 0h4M11 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM17 16a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"/></svg><span>配置能力</span></button><button class="icon-button" id="chatMore" title="查看模型模式" aria-label="查看模型模式">···</button></div>
           </header>
           <div class="chat-body" id="chatBody"></div>
           <div class="composer-wrap">
             <div class="suggestions" id="suggestions"><button data-prompt="帮我整理本周项目进展">整理项目进展</button><button data-prompt="设计一个新产品的发布计划">制定发布计划</button><button data-prompt="帮我分析竞品并创建需要的 Agent">分析竞品</button></div>
-            <form class="composer" id="messageForm"><button type="button" class="attach-button" title="上传图片或视频" id="attachButton">＋</button><input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" hidden><textarea id="messageInput" rows="1" placeholder="给小未发消息，或直接安排一个任务…" aria-label="输入消息；回车发送，Shift 加回车换行，输入法确认候选词不发送"></textarea><button class="send-button" type="submit" aria-label="发送消息" title="发送消息（Enter）">↑</button></form>
-            <p class="composer-note">本地开发版 · 消息和配置保存在本机数据库</p>
+            <form class="composer" id="messageForm"><button type="button" class="attach-button" title="上传图片或视频" id="attachButton"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.5 8.5a5.3 5.3 0 0 1-7.5-7.5l9-9a3.6 3.6 0 0 1 5 5l-9 9a1.8 1.8 0 0 1-2.5-2.5L15 6"/></svg></button><input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" hidden><textarea id="messageInput" rows="1" placeholder="给小未发消息，或直接安排一个任务…" aria-label="输入消息；回车发送，Shift 加回车换行，输入法确认候选词不发送"></textarea><button class="send-button" type="submit" aria-label="发送消息" title="发送消息（Enter）"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></form>
+            <p class="composer-note">Enter 发送　·　Shift + Enter 换行</p>
           </div>
         </section>
 
         <aside class="activity-pane" id="activityPane" aria-label="团队消息">
-          <header class="activity-header"><div><span class="eyebrow">TEAM ACTIVITY</span><h2 id="activityTitle">最近动态 <span class="activity-count" id="activityCount">06</span></h2></div><button class="expand-button" id="expandButton" aria-label="展开所有对话" title="展开所有对话">⤢ <span>展开</span></button></header>
+          <header class="activity-header"><div><h2 id="activityTitle">最近动态 <span class="activity-count" id="activityCount">06</span></h2></div><button class="expand-button" id="expandButton" aria-label="展开所有对话" title="展开所有对话"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6-6 6M10 20H4v-6m0 6 6-6"/></svg><span>展开</span></button></header>
           <div class="activity-controls"><button class="filter-button active" id="allFilter">全部消息</button><button class="filter-button" id="approvalFilter">待我审批 <span class="approval-badge">2</span></button></div>
-          <div class="activity-intro" id="activityIntro">团队正在处理的事，随时一眼掌握。</div>
           <div class="activity-list" id="activityList"></div>
-          <div class="activity-bottom"><span class="live-dot"></span> 所有 Agent 保持连接 <span>刚刚更新</span></div>
+          <div class="activity-bottom"><span class="live-dot"></span> <span>FutureWork</span><span id="activityUpdated"></span></div>
         </aside>
       </main>
     </div>
@@ -67,9 +67,32 @@
     <aside class="drawer" id="settingsDrawer" aria-label="Agent 能力配置" aria-hidden="true"><div class="drawer-header"><div><span class="eyebrow">AGENT SETTINGS</span><h2 id="drawerTitle">配置能力</h2></div><button class="icon-button" id="closeDrawer" aria-label="关闭">×</button></div><div class="drawer-body"><div class="drawer-agent"><div class="avatar" id="drawerAvatar"></div><div><strong id="drawerAgentName"></strong><small id="drawerAgentRole"></small></div><span class="ready-pill">● 运行中</span></div><div class="form-section"><h3>模型</h3><p>选择这个 Agent 使用的模型</p><select id="modelSelect" aria-label="模型"></select></div><details class="form-section capability-section"><summary><span>工具权限</span><span class="capability-chevron" aria-hidden="true"></span></summary><p>按需开放工具</p><div id="toolToggles"></div></details><details class="form-section capability-section"><summary><span>Skill</span><span class="capability-chevron" aria-hidden="true"></span></summary><p>加载已安装技能的说明</p><div id="skillToggles"></div></details><details class="form-section capability-section"><summary><span>Workflow</span><span class="capability-chevron" aria-hidden="true"></span></summary><p>授权 Agent 运行指定工作流；执行时仍需审批</p><div id="workflowToggles"></div></details><details class="form-section capability-section"><summary><span>MCP</span><span class="capability-chevron" aria-hidden="true"></span></summary><p>授权 MCP 服务；同时需要启用 mcp_list 和 mcp_call 工具</p><div id="mcpToggles"></div></details><div class="form-section"><h3>任务自主权</h3><p>执行重要操作前是否需要你审批</p><label class="setting-row"><span><strong>关键操作需要审批</strong><small>外部发送、发布和删除操作</small></span><input type="checkbox" id="approvalToggle" checked /><span class="switch"></span></label></div></div><div class="drawer-footer"><button class="primary-button" id="saveSettings">保存配置</button></div></aside>
     <div class="modal" id="createModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" hidden><div class="modal-card"><button class="icon-button modal-close" id="closeModal" aria-label="关闭">×</button><div class="modal-icon">✦</div><span class="eyebrow">BUILD YOUR TEAM</span><h2 id="modalTitle">创建 Agent 好友</h2><p>描述你想要的伙伴，个人助理会帮你组建团队。</p><label>Agent 名称<input id="newAgentName" placeholder="例如：数据分析师" maxlength="20" /></label><label>专长描述<input id="newAgentRole" placeholder="例如：负责数据整理与洞察" maxlength="40" /></label><label>模型<select id="newAgentModel" aria-label="新好友模型"></select></label><div class="new-agent-abilities"><details class="capability-section"><summary><span>Tool</span><span class="capability-chevron" aria-hidden="true"></span></summary><div id="newAgentTools"></div></details><details class="capability-section"><summary><span>Skill</span><span class="capability-chevron" aria-hidden="true"></span></summary><div id="newAgentSkills"></div></details><details class="capability-section"><summary><span>Workflow</span><span class="capability-chevron" aria-hidden="true"></span></summary><div id="newAgentWorkflows"></div></details><details class="capability-section"><summary><span>MCP</span><span class="capability-chevron" aria-hidden="true"></span></summary><div id="newAgentMcp"></div></details></div><label>还缺少的能力<textarea id="newAgentNeeds" rows="3" maxlength="1000" placeholder="描述需要搜索、安装或创建的能力；填写后由小未委派能力拓展工程师逐项补齐并申请审批"></textarea></label><div class="modal-actions"><button class="quiet-button" id="cancelCreate">取消</button><button class="primary-button" id="confirmCreate">创建 Agent</button></div></div></div>
     <div class="modal" id="groupModal" role="dialog" aria-modal="true" aria-labelledby="groupModalTitle" hidden><div class="modal-card"><button class="icon-button modal-close" id="closeGroupModal" aria-label="关闭">×</button><div class="modal-icon">▧</div><span class="eyebrow">TEAM COLLABORATION</span><h2 id="groupModalTitle">创建协作群聊</h2><p>选择至少一位 Agent，群聊中的消息由成员共同查看。</p><label>群聊名称<input id="newGroupName" placeholder="例如：新产品发布小组" maxlength="40" /></label><label>协作方式<select id="groupMode"><option value="controlled">小未中控</option><option value="swarm">Swarm 自主协作</option></select></label><div id="groupMemberList"></div><div class="modal-actions"><button class="quiet-button" id="cancelGroupCreate">取消</button><button class="primary-button" id="confirmGroupCreate">创建群聊</button></div></div></div>
+    <section class="settings-page" id="settingsPage" aria-label="设置" hidden>
+      <nav class="settings-nav" aria-label="设置模块">
+        <div class="eyebrow">PREFERENCES</div><h2>设置</h2><p>管理你的 FutureWork 工作空间。</p>
+        <button class="settings-nav-item active" type="button" data-settings-module="models">◈ <span>模型服务</span></button>
+        <button class="settings-nav-item" type="button" data-settings-module="workspace">▦ <span>工作空间</span></button>
+        <button class="settings-nav-item" type="button" data-settings-module="help">ⓘ <span>帮助与文档</span></button>
+      </nav>
+      <div class="settings-scroll">
+        <div class="settings-panel" data-settings-panel="models"><div class="modal-card model-manager"><button class="quiet-button settings-back" id="closeModelModal" type="button">← 返回工作台</button><span class="eyebrow">MODEL SETTINGS</span><h2 id="modelModalTitle">模型管理</h2><p>管理模型平台、密钥与参数。保存后即可在好友能力配置中选择。</p><div class="model-manager-grid"><section><h3>平台连接</h3><label>选择平台<select id="providerChoice"></select></label><label>平台编号<input id="providerId" placeholder="例如 my_provider" maxlength="64"></label><label>接口协议<select id="providerAdapter"><option value="openai_chat">OpenAI 兼容</option><option value="anthropic_messages">Anthropic Messages</option></select></label><label>接口地址<input id="providerUrl" type="url" placeholder="https://api.example.com/v1"></label><label>API 密钥<input id="providerKey" type="password" autocomplete="new-password" placeholder="留空则不修改已有密钥"></label><p id="providerKeyStatus" class="model-helper"></p><div class="model-actions"><button class="primary-button" id="saveProvider" type="button">保存平台</button><button class="danger-button" id="deleteProvider" type="button">删除平台</button></div><p class="model-helper" id="providerDeleteStatus"></p></section><section><h3>模型参数</h3><label>选择模型<select id="modelChoice"></select></label><label>模型别名<input id="modelAlias" placeholder="例如 my_chat_model" maxlength="64"></label><label>所属平台<select id="modelProvider"></select></label><label>平台模型名<input id="modelRemoteId" placeholder="服务要求的模型 ID"></label><div class="model-number-grid"><label>上下文长度<input id="modelContext" type="number" min="1024" step="1"></label><label>最大输出长度<input id="modelOutput" type="number" min="1" step="1"></label></div><label>模型类型<select id="modelType"><option value="text">文本对话</option><option value="vision">图像理解</option><option value="image_generation">图片生成</option><option value="image_edit">图片编辑</option><option value="video_generation">视频生成</option></select></label><label class="model-check"><input id="modelTools" type="checkbox">支持工具调用</label><p id="modelDefaultStatus" class="model-helper"></p><div class="model-actions"><button class="primary-button" id="saveModel" type="button">保存模型</button><button class="quiet-button" id="setDefaultModel" type="button">设为默认模型</button><button class="danger-button" id="deleteModel" type="button">删除模型</button></div><p class="model-helper" id="modelDeleteStatus"></p></section></div><p class="model-helper">本地 Ollama 和 LM Studio 会自动发现；新的模型下载完成后刷新页面。已有密钥不会在页面回显。</p></div></div>
+        <div class="settings-panel" data-settings-panel="workspace" hidden>
+          <span class="eyebrow">WORKSPACE</span><h2>工作空间</h2><p>查看当前团队的配置入口与运行状态。</p>
+          <div class="settings-cards"><div class="settings-card"><h3>默认模型</h3><strong id="settingsDefaultModel">—</strong><p>新建好友时预选的模型；可在「模型服务」中调整。</p><button type="button" class="quiet-button" data-settings-link="models">管理默认模型</button></div>
+          <div class="settings-card"><h3>Agent 与群聊</h3><strong id="settingsTeamSummary">—</strong><p>每位好友和群聊仍在工作台中分别配置。</p><button type="button" class="quiet-button" id="settingsOpenTeam">返回团队</button></div>
+          <div class="settings-card"><h3>本地配置</h3><strong>~/.FutureWork</strong><p>模型、能力、记忆和运行数据保存在用户目录中。</p><a href="/docs/guide/configuration" target="_blank" rel="noopener">查看配置文件说明 ↗</a></div></div>
+        </div>
+        <div class="settings-panel" data-settings-panel="help" hidden>
+          <span class="eyebrow">GUIDES</span><h2>帮助与文档</h2><p>按主题查看 FutureWork 的使用说明。</p>
+          <div class="settings-cards"><a class="settings-card settings-card-link" href="/docs" target="_blank" rel="noopener"><h3>使用手册</h3><p>从安装、聊天到 Agent 好友和群聊。</p><span>打开手册 ↗</span></a>
+          <a class="settings-card settings-card-link" href="/docs/guide/model-providers" target="_blank" rel="noopener"><h3>模型接入</h3><p>云平台、Ollama 和 LM Studio 的配置说明。</p><span>查看模型指南 ↗</span></a>
+          <a class="settings-card settings-card-link" href="/docs/api" target="_blank" rel="noopener"><h3>接口文档</h3><p>查看 Web、App 和 API 使用的接口。</p><span>打开 API 文档 ↗</span></a></div>
+        </div>
+      </div>
+    </section>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="vendor/marked.min.js?v=15.0.12"></script>
     <script src="message_render.js?v=20261213-markdown"></script>
-    <script src="app.js?v=20261213-markdown"></script>
+    <script src="app.js?v=20261221-fold"></script>
   </body>
 </html>

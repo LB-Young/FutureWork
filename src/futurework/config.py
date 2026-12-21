@@ -56,6 +56,12 @@ def load_config(home: Path) -> dict:
     config["ui"]["assistant_name"] = assistant["name"]
     config["ui"]["assistant_role"] = assistant["role"]
     config["models"] = raw["models"]
+    config["model_discovery"] = _merge({"refresh_seconds": 30, "timeout_seconds": 3,
+                                         "fallback_context_window": 4096, "max_context_window": 32768},
+                                        raw["app"].get("model_discovery", {}))
+    if any(type(config["model_discovery"].get(key)) is not int or config["model_discovery"][key] <= 0
+           for key in ("refresh_seconds", "timeout_seconds", "fallback_context_window", "max_context_window")):
+        raise ValueError("app.toml [model_discovery] requires positive integer values")
     with DEFAULT_RUNTIME.open("rb") as source:
         runtime_defaults = tomllib.load(source)
     config["retry"] = {}

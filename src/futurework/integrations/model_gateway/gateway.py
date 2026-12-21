@@ -1,6 +1,7 @@
 """Route Agent model aliases with bounded retries for transient provider errors."""
 
 import asyncio
+import json
 
 import httpx
 
@@ -20,13 +21,16 @@ class ModelGateway:
         self.config = config
         self.adapters = adapters if adapters is not None else ADAPTERS
         self._clients = {}
+        self._client_signatures = {}
 
     def client_for(self, alias: str):
         """Create and reuse one protocol adapter for a configured model alias."""
-        if alias not in self._clients:
-            model = self.config["models"]["models"][alias]
-            provider = self.config["models"]["providers"][model["provider"]]
+        model = self.config["models"]["models"][alias]
+        provider = self.config["models"]["providers"][model["provider"]]
+        signature = json.dumps([provider, model], sort_keys=True)
+        if alias not in self._clients or self._client_signatures.get(alias) != signature:
             self._clients[alias] = self.adapters[provider["adapter"]](provider, model, self.config["model"])
+            self._client_signatures[alias] = signature
         return self._clients[alias]
 
     def supports_tools(self, alias: str) -> bool:

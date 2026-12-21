@@ -15,6 +15,7 @@
     {"title": "模型接入", "pages": [
       {"slug": "model-providers", "title": "模型平台与别名"},
       {"slug": "ollama", "title": "Ollama"},
+      {"slug": "lmstudio", "title": "LM Studio"},
       {"slug": "vllm", "title": "vLLM"},
       {"slug": "local-endpoints", "title": "多实例与局域网"},
       {"slug": "company-http", "title": "公司 HTTP 代理"}

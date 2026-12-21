@@ -8,9 +8,11 @@ let messages = [];
 const pendingMessages = new Map();
 const drafts = new Map();
 let selected = 'assistant';
+let railView = 'assistant';
 let expanded = false;
 let approvalOnly = false;
 let settingsAgent = null;
+let modelCatalog = null;
 let eventSource;
 let lastSequence = 0;
 let refreshTimer;
@@ -104,7 +106,9 @@ function renderChat() {
   $('#suggestions').hidden = !assistant || messages.length > 0;
   $('#suggestions').innerHTML = bootstrap.ui.suggestions.map((prompt) => `<button data-prompt="${escapeHtml(prompt)}">${escapeHtml(prompt)}</button>`).join('');
   document.querySelectorAll('[data-prompt]').forEach((button) => button.addEventListener('click', () => { $('#messageInput').value = button.dataset.prompt; $('#messageForm').requestSubmit(); }));
-  const welcome = assistant && !messages.length ? `<div class="day-marker">今天 · 你的团队已准备就绪</div><div class="welcome"><div class="avatar assistant-avatar">✦</div><div class="bubble"><p><strong>你好，我是${escapeHtml(bootstrap.ui.assistant_name)}。✦</strong></p><p>告诉我你想完成什么，我会匹配合适的 Agent、拆解并分派任务；需要新能力时，也会创建新的 Agent 好友。</p><p>任务分派会真实保存。模型和外部工具需单独配置，未执行的工作会明确标注。</p></div></div>` : '<div class="day-marker">对话记录</div>';
+  const welcome = assistant && !messages.length
+    ? `<div class="welcome"><img src="futurework.svg" width="68" height="68" alt="FutureWork"><h1>你好，我是${escapeHtml(bootstrap.ui.assistant_name)}</h1><p>说说今天想做什么，我来协调团队。</p></div>`
+    : '<div class="day-marker">对话记录</div>';
   $('#chatBody').innerHTML = welcome + messages.map((message) => {
     const own = message.from === 'me';
     const speakerAgent = agents.find((agent) => agent.name === message.speaker);
@@ -127,7 +131,7 @@ function renderChat() {
 
 function renderActivity() {
   $('#activityTitle').innerHTML = `${approvalOnly ? '待我审批' : '最近动态'} <span class="activity-count" id="activityCount">${String(activity.length).padStart(2, '0')}</span>`;
-  $('#activityIntro').textContent = approvalOnly ? '所有需要你做决定的对话，都汇集在这里。' : expanded ? '所有 Agent 好友和群聊的消息，一屏查看。' : '团队正在处理的事，随时一眼掌握。';
+  $('#activityUpdated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   $('#activityList').innerHTML = activity.length ? activity.map((entry) => {
     const item = itemById(entry.id);
     if (!item) return '';
@@ -137,6 +141,7 @@ function renderActivity() {
   $('#allFilter').classList.toggle('active', !approvalOnly);
   $('#approvalFilter').classList.toggle('active', approvalOnly);
   $('#workspace').classList.toggle('approvals', approvalOnly);
+  $('#approvalFilter .approval-badge').classList.toggle('pending', bootstrap.pending_approval_count > 0);
   $('#approvalFilter .approval-badge').textContent = bootstrap.pending_approval_count;
 }
 
@@ -146,6 +151,8 @@ async function selectConversation(id) {
   selected = id;
   $('#messageInput').value = drafts.get(id) || '';
   $('#sidebar').classList.remove('mobile-open');
+  if (window.matchMedia('(max-width:760px)').matches) $('#sidebar').classList.add('collapsed');
+  updateRailSelection();
   try {
     await refresh();
   } catch (error) { showToast(error.message); }
@@ -206,6 +213,199 @@ function closeOverlays() {
   $('#overlay').hidden = true;
 }
 
+function showSettingsModule(module) {
+  document.querySelectorAll('[data-settings-panel]').forEach((panel) => {
+    panel.hidden = panel.dataset.settingsPanel !== module;
+  });
+  document.querySelectorAll('[data-settings-module]').forEach((button) => {
+    const active = button.dataset.settingsModule === module;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-current', active ? 'page' : 'false');
+  });
+  $('#settingsDefaultModel').textContent = modelCatalog?.default_model || '—';
+  $('#settingsTeamSummary').textContent = `${agents.length + 1} 位好友 · ${groups.length} 个群聊`;
+  $('#settingsPage .settings-scroll').scrollTop = 0;
+}
+
+function closeSettingsPage() {
+  $('#settingsPage').hidden = true;
+  document.body.classList.remove('settings-open');
+  updateRailSelection();
+}
+
+function updateRailSelection() {
+  const sidebarOpen = !$('#sidebar').classList.contains('collapsed');
+  $('#sidebar').inert = !sidebarOpen;
+  $('#sidebar').setAttribute('aria-hidden', sidebarOpen ? 'false' : 'true');
+  for (const [id, view] of [['homeButton', 'assistant'], ['railAgents', 'agents'], ['railGroups', 'groups']]) {
+    const active = $('#settingsPage').hidden && (view === 'assistant'
+      ? !sidebarOpen && selected === 'assistant' : sidebarOpen && railView === view);
+    $(`#${id}`).classList.toggle('active', active);
+    $(`#${id}`).setAttribute('aria-current', active ? 'page' : 'false');
+    if (view !== 'assistant') $(`#${id}`).setAttribute('aria-expanded', String(sidebarOpen && railView === view));
+  }
+  const settingsActive = !$('#settingsPage').hidden;
+  $('#settingsButton').classList.toggle('active', settingsActive);
+  $('#settingsButton').setAttribute('aria-current', settingsActive ? 'page' : 'false');
+}
+
+function activateRailView(view) {
+  railView = view;
+  const sidebar = $('#sidebar');
+  sidebar.dataset.view = view;
+  if (view === 'assistant') {
+    sidebar.classList.add('collapsed');
+    sidebar.classList.remove('mobile-open');
+  } else {
+    sidebar.classList.remove('collapsed');
+    sidebar.classList.add('mobile-open');
+  }
+  $('#sidebarTitle').textContent = { assistant: '我的团队', agents: 'Agent 好友', groups: '协作群聊' }[view];
+  $('#searchButton span').textContent = { assistant: '搜索 Agent 或群聊', agents: '搜索 Agent 好友', groups: '搜索协作群聊' }[view];
+  $('#searchButton').setAttribute('aria-label', $('#searchButton span').textContent);
+  if (view !== 'groups') {
+    $('#agentsToggle').setAttribute('aria-expanded', 'true');
+    $('#agentList').classList.remove('collapsed');
+  }
+  if (view !== 'agents') {
+    $('#groupsToggle').setAttribute('aria-expanded', 'true');
+    $('#groupList').classList.remove('collapsed');
+  }
+  $('#sidebar .sidebar-scroll').scrollTop = 0;
+  updateRailSelection();
+}
+
+function toggleRailSection(view) {
+  const fromSettings = !$('#settingsPage').hidden;
+  closeSettingsPage();
+  if (!fromSettings && railView === view && !$('#sidebar').classList.contains('collapsed')) {
+    $('#sidebar').classList.add('collapsed');
+    $('#sidebar').classList.remove('mobile-open');
+    updateRailSelection();
+  } else {
+    activateRailView(view);
+  }
+}
+
+function renderModelManager(providerId = '', modelAlias = '') {
+  const providers = modelCatalog.providers;
+  const models = modelCatalog.models;
+  $('#providerChoice').innerHTML = '<option value="">＋ 新建平台</option>' + providers.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)}</option>`).join('');
+  $('#providerChoice').value = providerId;
+  $('#modelChoice').innerHTML = '<option value="">＋ 新建模型</option>' + models.map((item) => `<option value="${escapeHtml(item.alias)}">${escapeHtml(bootstrap?.model_labels?.[item.alias] || item.remote_id)} (${escapeHtml(item.alias)})</option>`).join('');
+  $('#modelChoice').value = modelAlias;
+  $('#modelProvider').innerHTML = providers.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)}</option>`).join('');
+  fillProviderForm();
+  fillModelForm();
+}
+
+function fillProviderForm() {
+  const item = modelCatalog.providers.find((entry) => entry.id === $('#providerChoice').value);
+  const dependentModels = item ? modelCatalog.models.filter((model) => model.provider === item.id) : [];
+  $('#providerId').value = item?.id || '';
+  $('#providerId').readOnly = Boolean(item);
+  $('#providerAdapter').value = item?.adapter === 'anthropic_messages' ? 'anthropic_messages' : 'openai_chat';
+  $('#providerUrl').value = item?.base_url || '';
+  $('#providerKey').value = '';
+  $('#providerKeyStatus').textContent = item ? (item.has_key ? '密钥已配置。留空可保持原值。' : item.allow_no_key ? '本地服务无需密钥。' : '尚未配置密钥。') : '新建云平台时填写密钥；本地服务可留空。';
+  $('#deleteProvider').disabled = !item || dependentModels.length > 0;
+  $('#deleteProvider').title = dependentModels.length ? `请先删除或迁移 ${dependentModels.length} 个模型` : '';
+  $('#providerDeleteStatus').textContent = dependentModels.length
+    ? `该平台下还有 ${dependentModels.length} 个模型，删除或迁移后才能删除平台。` : '删除平台不会清除 .env 中已有的密钥。';
+}
+
+function fillModelForm() {
+  const item = modelCatalog.models.find((entry) => entry.alias === $('#modelChoice').value);
+  $('#modelAlias').value = item?.alias || '';
+  $('#modelAlias').readOnly = Boolean(item);
+  $('#modelProvider').value = item?.provider || $('#providerChoice').value || modelCatalog.providers[0]?.id || '';
+  $('#modelRemoteId').value = item?.remote_id || '';
+  $('#modelContext').value = item?.context_window || 4096;
+  $('#modelOutput').value = item?.max_output_tokens || 600;
+  $('#modelType').value = item?.model_type || 'text';
+  $('#modelTools').checked = item?.supports_tools ?? true;
+  $('#modelDefaultStatus').textContent = `当前新建好友的默认模型：${modelCatalog.default_model}`;
+  const usedBy = item?.used_by || [];
+  $('#deleteModel').disabled = !item || usedBy.length > 0;
+  $('#deleteModel').title = usedBy.length ? `正在使用：${usedBy.join('、')}` : '';
+  $('#modelDeleteStatus').textContent = usedBy.length
+    ? `正在使用：${usedBy.join('、')}。请先更换模型，之后才能删除。` : '当前模型没有被使用，可以删除。';
+}
+
+async function openSettingsPage() {
+  try {
+    modelCatalog = await api('/models/config');
+    renderModelManager();
+    closeOverlays();
+    $('#settingsPage').hidden = false;
+    document.body.classList.add('settings-open');
+    updateRailSelection();
+    showSettingsModule('models');
+  } catch (error) { showToast(error.message); }
+}
+
+async function saveProviderSettings() {
+  const apiKey = $('#providerKey').value;
+  if (apiKey && !window.confirm('将密钥写入本机 .FutureWork/.env。已有密钥会被替换。确认保存吗？')) return;
+  const id = $('#providerId').value.trim();
+  try {
+    modelCatalog = await api('/models/providers', { method: 'PUT', body: JSON.stringify({
+      id, adapter: $('#providerAdapter').value, base_url: $('#providerUrl').value.trim(),
+      api_key: apiKey, approve_key_change: Boolean(apiKey)
+    }) });
+    renderModelManager(id, $('#modelChoice').value);
+    showToast('平台配置已保存');
+  } catch (error) { showToast(error.message); }
+}
+
+async function deleteProviderSettings() {
+  const id = $('#providerChoice').value;
+  if (!id || !window.confirm(`确定删除平台「${id}」吗？此操作不会删除 .env 中的密钥。`)) return;
+  try {
+    modelCatalog = await api(`/models/providers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await refresh({ includeMessages: false });
+    renderModelManager();
+    showToast('平台已删除；密钥文件保持不变');
+  } catch (error) { showToast(error.message); }
+}
+
+async function saveModelSettings() {
+  const alias = $('#modelAlias').value.trim();
+  try {
+    modelCatalog = await api('/models/aliases', { method: 'PUT', body: JSON.stringify({
+      alias, provider: $('#modelProvider').value, remote_id: $('#modelRemoteId').value.trim(),
+      context_window: Number($('#modelContext').value), max_output_tokens: Number($('#modelOutput').value),
+      supports_tools: $('#modelTools').checked, model_type: $('#modelType').value
+    }) });
+    await refresh({ includeMessages: false });
+    renderModelManager($('#providerChoice').value, alias);
+    showToast('模型配置已保存，可在好友能力配置中使用');
+  } catch (error) { showToast(error.message); }
+}
+
+async function deleteModelSettings() {
+  const alias = $('#modelChoice').value;
+  if (!alias || !window.confirm(`确定删除模型「${alias}」吗？`)) return;
+  try {
+    const provider = $('#providerChoice').value;
+    modelCatalog = await api(`/models/aliases/${encodeURIComponent(alias)}`, { method: 'DELETE' });
+    await refresh({ includeMessages: false });
+    renderModelManager(provider);
+    showToast('模型已删除');
+  } catch (error) { showToast(error.message); }
+}
+
+async function setDefaultModelSettings() {
+  const alias = $('#modelChoice').value;
+  if (!alias) return showToast('请先保存或选择一个模型');
+  try {
+    modelCatalog = await api('/models/default', { method: 'PUT', body: JSON.stringify({ alias }) });
+    fillModelForm();
+    $('#settingsDefaultModel').textContent = alias;
+    showToast('默认模型已更新，新建好友将使用此模型');
+  } catch (error) { showToast(error.message); }
+}
+
 function openSettings() {
   const agent = selected === 'assistant' ? bootstrap.assistant : agents.find((item) => item.id === selected);
   if (!agent) return;
@@ -227,7 +427,7 @@ function openSettings() {
   $('#drawerAgentRole').textContent = agent.role;
   $('#drawerAvatar').style.cssText = `background:${agent.color};color:${agent.ink}`;
   $('#drawerAvatar').textContent = agent.icon;
-  $('#modelSelect').innerHTML = bootstrap.models.map((model) => `<option>${escapeHtml(model)}</option>`).join('');
+  $('#modelSelect').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(bootstrap.model_labels?.[model] || model)}</option>`).join('');
   $('#modelSelect').value = agent.model;
   $('#approvalToggle').checked = agent.approval;
   const configurableTools = agent.id === 'assistant' ? bootstrap.assistant_tools : agent.id === 'skill_manager' ? bootstrap.ability_engineer_tools : bootstrap.tools;
@@ -284,7 +484,7 @@ function newAgentSelections() {
 }
 
 function renderNewAgentCapabilities() {
-  $('#newAgentModel').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`).join('');
+  $('#newAgentModel').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(bootstrap.model_labels?.[model] || model)}</option>`).join('');
   $('#newAgentModel').value = bootstrap.assistant.model;
   const defaults = new Set(['calculator', 'read_file', 'find_files', 'search_file_contents', 'load_skill']);
   $('#newAgentTools').innerHTML = bootstrap.tools.map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-new-agent-tool value="${escapeHtml(tool)}" ${defaults.has(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
@@ -435,11 +635,18 @@ $('#messageInput').addEventListener('keydown', (event) => {
   if (performance.now() - lastCompositionEnd < 120 || event.repeat) return;
   $('#messageForm').requestSubmit();
 });
-$('#homeButton').addEventListener('click', () => selectConversation('assistant'));
-$('#railAgents').addEventListener('click', () => { $('#sidebar').classList.remove('collapsed'); $('#sidebar').classList.add('mobile-open'); $('#agentsToggle').setAttribute('aria-expanded', 'true'); $('#agentList').classList.remove('collapsed'); });
-$('#railGroups').addEventListener('click', () => { $('#sidebar').classList.remove('collapsed'); $('#sidebar').classList.add('mobile-open'); $('#groupsToggle').setAttribute('aria-expanded', 'true'); $('#groupList').classList.remove('collapsed'); });
-$('#collapseSidebar').addEventListener('click', () => { $('#sidebar').classList.toggle('collapsed'); $('#sidebar').classList.remove('mobile-open'); });
-$('#mobileMenu').addEventListener('click', () => { $('#sidebar').classList.remove('collapsed'); $('#sidebar').classList.toggle('mobile-open'); });
+function goToAssistant() { closeSettingsPage(); activateRailView('assistant'); void selectConversation('assistant'); }
+$('#homeButton').addEventListener('click', goToAssistant);
+$('#railAgents').addEventListener('click', () => toggleRailSection('agents'));
+$('#railGroups').addEventListener('click', () => toggleRailSection('groups'));
+$('#collapseSidebar').addEventListener('click', () => { $('#sidebar').classList.add('collapsed'); $('#sidebar').classList.remove('mobile-open'); updateRailSelection(); });
+$('#mobileMenu').addEventListener('click', () => {
+  if ($('#sidebar').classList.contains('mobile-open')) {
+    $('#sidebar').classList.add('collapsed');
+    $('#sidebar').classList.remove('mobile-open');
+    updateRailSelection();
+  } else activateRailView(railView === 'groups' ? 'groups' : 'agents');
+});
 for (const id of ['agents', 'groups']) {
   $(`#${id}Toggle`).addEventListener('click', () => {
     const button = $(`#${id}Toggle`);
@@ -451,7 +658,11 @@ for (const id of ['agents', 'groups']) {
 $('#expandButton').addEventListener('click', async () => {
   expanded = !expanded;
   $('#workspace').classList.toggle('expanded', expanded);
-  $('#expandButton').innerHTML = expanded ? '⤡ <span>收起</span>' : '⤢ <span>展开</span>';
+  $('#expandButton path').setAttribute('d', expanded
+    ? 'M20 10h-6V4m0 6 6-6M4 14h6v6m0-6-6 6'
+    : 'M14 4h6v6m0-6-6 6M10 20H4v-6m0 6 6-6');
+  $('#expandButton span').textContent = expanded ? '收起' : '展开';
+  $('#expandButton').title = expanded ? '收起所有对话' : '展开所有对话';
   $('#expandButton').setAttribute('aria-label', expanded ? '收起所有对话' : '展开所有对话');
   try { await refresh({ includeMessages: false }); } catch (error) { showToast(error.message); }
 });
@@ -462,6 +673,18 @@ $('#approvalFilter').addEventListener('click', async () => {
   try { await refresh({ includeMessages: false }); } catch (error) { showToast(error.message); }
 });
 $('#agentSettings').addEventListener('click', openSettings);
+$('#settingsButton').addEventListener('click', openSettingsPage);
+$('#mobileSettingsButton').addEventListener('click', openSettingsPage);
+document.querySelectorAll('[data-settings-module], [data-settings-link]').forEach((button) => button.addEventListener('click', () => showSettingsModule(button.dataset.settingsModule || button.dataset.settingsLink)));
+$('#settingsOpenTeam').addEventListener('click', closeSettingsPage);
+$('#providerChoice').addEventListener('change', fillProviderForm);
+$('#modelChoice').addEventListener('change', fillModelForm);
+$('#saveProvider').addEventListener('click', saveProviderSettings);
+$('#deleteProvider').addEventListener('click', deleteProviderSettings);
+$('#saveModel').addEventListener('click', saveModelSettings);
+$('#deleteModel').addEventListener('click', deleteModelSettings);
+$('#setDefaultModel').addEventListener('click', setDefaultModelSettings);
+$('#closeModelModal').addEventListener('click', closeSettingsPage);
 $('#closeDrawer').addEventListener('click', closeOverlays);
 $('#overlay').addEventListener('click', closeOverlays);
 $('#saveSettings').addEventListener('click', saveSettings);
@@ -480,17 +703,18 @@ $('#confirmGroupCreate').addEventListener('click', createGroup);
 $('#createModal').addEventListener('click', (event) => { if (event.target.id === 'createModal') closeOverlays(); });
 $('#groupModal').addEventListener('click', (event) => { if (event.target.id === 'groupModal') closeOverlays(); });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closeOverlays();
+  if (event.key === 'Escape') { closeOverlays(); if (!$('#settingsPage').hidden) closeSettingsPage(); }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); $('#searchButton').click(); }
 });
 $('#searchButton').addEventListener('click', () => {
-  const name = window.prompt('搜索 Agent 或群聊');
+  const name = window.prompt($('#searchButton span').textContent);
   if (!name) return;
-  if (bootstrap.ui.assistant_name.includes(name.trim())) return selectConversation('assistant');
-  const found = [...agents, ...groups].find((item) => item.name.includes(name.trim()) || item.role.includes(name.trim()));
+  if (railView !== 'groups' && bootstrap.ui.assistant_name.includes(name.trim())) return selectConversation('assistant');
+  const candidates = railView === 'groups' ? groups : agents;
+  const found = candidates.find((item) => item.name.includes(name.trim()) || item.role.includes(name.trim()));
   if (found) selectConversation(found.id); else showToast('没有找到相关对话');
 });
-$('#attachButton').addEventListener('click', () => showToast('附件功能尚未接入'));
+
 $('#chatMore').addEventListener('click', () => showToast(`当前模型模式：${bootstrap.model_provider}`));
 
 (async () => {
