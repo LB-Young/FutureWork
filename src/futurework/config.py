@@ -35,6 +35,9 @@ def load_config(home: Path) -> dict:
     with DEFAULT_CONFIG.open("rb") as source:
         bundled = tomllib.load(source)
     config = _merge(bundled, raw["app"])
+    roots = config["tool_runtime"]["writable_roots"]
+    if not isinstance(roots, list) or any(not isinstance(root, str) or not Path(root).expanduser().is_absolute() for root in roots):
+        raise ValueError("tool_runtime.writable_roots must be a list of absolute directories")
     directory = config["directory_search"]
     if any(type(directory.get(key)) is not int or directory[key] <= 0
            for key in ("default_top_k", "max_top_k", "max_query_chars", "max_profile_chars")) or \

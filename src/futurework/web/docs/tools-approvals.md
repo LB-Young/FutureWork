@@ -13,9 +13,9 @@ FutureWork 在 Agent 执行工具前检查身份、会话作用域、工具授�
 | 工具 | 用途 | 主要约束 |
 | --- | --- | --- |
 | `calculator` | 基础算术 | 不执行 Python 代码 |
-| `read_file`、`find_files`、`search_file_contents` | 读取、查找和搜索工作区文件 | 限制路径、文件大小和返回量 |
-| `write`、`edit` | 写入和精确修改文件 | 只写工作区；新增授权和调用可要求审批 |
-| `fetch_webpage`、`save_webpage_as_markdown` | 获取公共网页并保存内容 | 拒绝本机与私有 IP；保存只在工作区 |
+| `read_file`、`find_files`、`search_file_contents` | 读取、查找和搜索本机文件 | 可跨目录读取，限制文件大小和返回量 |
+| `write`、`edit` | 写入和精确修改文件 | 授权目录内直接写入，其他位置逐次审批 |
+| `fetch_webpage`、`save_webpage_as_markdown` | 获取公共网页并保存内容 | 拒绝本机与私有 IP；保存位置按文件写入规则审批 |
 | `search_memory`、`update_user_profile` | 分层检索历史、补充用户画像 | 限于当前授权作用域；画像限制 500 字 |
 | `load_skill`、`skill_create` | 读取已启用 Skill、创建新 Skill | 创建需要审批；安装不自动授予权限 |
 | `manage_plan`、`manage_schedule` | 动态计划与定时任务 | 定时任务创建需要审批 |
@@ -32,7 +32,13 @@ FutureWork 在 Agent 执行工具前检查身份、会话作用域、工具授�
 
 好友 TOML 的 `tools` 列表决定能否调用工具。页面为原生好友增加 `write`、`edit`、`bash` 等高风险授权时会生成**配置变更审批**；批准后写回 TOML。模型真正调用工具时，还会依据 `tools.toml [execution] require_approval_for` 触发**单次调用审批**，展示具体参数；拒绝或超时不会执行。小未创建或修改好友、群聊始终需要审批。
 
-默认工作区是 `~/.FutureWork/workspace/`。文件工具不能通过 `../` 或指向外部的符号链接越界读取。`bash` 还需在 `~/.FutureWork/app.toml` 中显式启用：
+已获得读取工具的好友可以直接读取系统账号可访问的本机文件。相对路径以 `~/.FutureWork/workspace/` 为基准，也支持绝对路径、`~` 和 `../`。读取结果会进入模型上下文和工具记录。
+
+`write`、`edit` 和 `save_webpage_as_markdown` 按解析符号链接后的目标判断。工作区和额外授权目录内直接写入，其他位置必须逐次批准，即使关闭好友的可选审批也一样。批准只对本次操作生效。旧版 `require_approval_for` 中的文件工具按此规则处理。
+
+在 `~/.FutureWork/app.toml` 已有的 `[tool_runtime]` 下添加 `writable_roots = ["~/Documents/MyProject"]` 并重启，可额外授权项目目录。默认为空列表。
+
+`bash` 还需在 `~/.FutureWork/app.toml` 中显式启用：
 
 ```toml
 [tool_runtime]

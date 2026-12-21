@@ -6,6 +6,8 @@ user-invocable: true
 
 # 调查外部 Agent 接入
 
+用户提供本机目录时，先用 `find_files` 列出该路径的入口文件，用 `read_file` 查看 README、项目清单和启动脚本，必要时用 `search_file_contents` 核对调用协议。只读取接入所需信息，避免读取密钥。
+
 1. 调用 `inspect_agent_connection` 查看现有 profile、好友、可执行文件位置和对应接入经验。`topic` 可选 `general`、`codex`、`claude_code`、`openclaw`；这几个只是经验示例，其他 Agent 同样按协议判断。
 2. 确认目标程序是完整 Agent，能非交互接收一次任务；弄清 CLI / process / HTTP 接口、参数、结果来源、JSON 字段、工作目录、超时及环境变量。不要猜测产品专属参数。
 3. 普通 CLI 的内部审批不能自动显示在 FutureWork；要回传审批，目标程序或桥接器必须实现可暂停的 `process` JSONL 协议。外接程序仍自行管理模型、内部工具和 Skill。

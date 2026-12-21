@@ -79,6 +79,8 @@ approval_required_tools = ["write", "edit", "fetch_webpage", "save_webpage_as_ma
 
 [tool_runtime]
 workspace = "workspace"
+# Additional absolute directories where file tools may write without review.
+writable_roots = []
 max_rounds = 4
 max_calls_per_round = 3
 max_result_chars = 12000

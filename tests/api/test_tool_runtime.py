@@ -65,8 +65,8 @@ def test_tool_grants_and_workspace_boundary(tmp_path):
     denied = execute(ToolRequest("research", "read_file", {"file_path": "note.txt"}), ["calculator"], config)
     assert not denied.success
     assert execute(ToolRequest("research", "read_file", {"file_path": "note.txt"}), ["read_file"], config).content == "safe text"
-    assert not execute(ToolRequest("research", "read_file", {"file_path": "../app.toml"}), ["read_file"], config).success
-    assert not execute(ToolRequest("research", "read_file", {"file_path": "outside.txt"}), ["read_file"], config).success
+    assert execute(ToolRequest("research", "read_file", {"file_path": "../app.toml"}), ["read_file"], config).success
+    assert execute(ToolRequest("research", "read_file", {"file_path": "outside.txt"}), ["read_file"], config).success
 
 
 def test_tool_registry_rejects_another_agents_request(tmp_path):

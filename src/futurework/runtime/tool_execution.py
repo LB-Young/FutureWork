@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from futurework.abilities.tools.common import READ_TOOLS, WRITE_FIELDS, local_path, workspace, writable
 from futurework.contexts.store import MemoryStore
 from futurework.contexts.types import ScopeKey
 from futurework.runtime.tool_dispatch import REPLAY_SAFE_TOOLS, SCHEMAS, ToolRegistry, ToolResult
@@ -179,9 +180,19 @@ class ToolExecutionLayer:
         """Authorize once, await review if needed, then retry only safe transient reads."""
         started = perf_counter()
         approval_id = ""
+        target = None
+        arguments = call.arguments
         try:
             self._validate_input(call)
-        except (ValueError, TypeError, PermissionError, KeyError) as error:
+            if call.name in WRITE_FIELDS:
+                field = WRITE_FIELDS[call.name]
+                name = arguments.get(field) or ("web-page.md" if field == "output_path" else "")
+                if not name:
+                    raise ValueError("missing destination")
+                target = local_path(workspace(self.config), name)
+                arguments = {**arguments, field: str(target)}
+                external_write = not writable(self.config, target)
+        except (ValueError, TypeError, OSError, RuntimeError, KeyError) as error:
             result = ToolResult(f"tool call denied: {type(error).__name__}", False, "invalid_input" if not isinstance(error, PermissionError) else "denied")
             self._audit(call, "deny", result, int((perf_counter() - started) * 1000), error=error)
             return result
@@ -190,12 +201,17 @@ class ToolExecutionLayer:
                            and call.name in self.policy["require_approval_for"]
                            and not (call.name == "manage_schedule" and call.arguments["operation"] == "list")
                            and not (call.name == "provision_ability" and call.arguments["operation"] == "inspect"))
+        # File access uses the resolved destination even with legacy tools.toml policies.
+        if target is not None:
+            requires_review = external_write
+        elif call.name in READ_TOOLS:
+            requires_review = False
         if requires_review:
             if self.approval_store is None:
                 result = ToolResult("tool call requires approval; approval channel unavailable", False, "approval_unavailable")
                 self._audit(call, "ask", result, int((perf_counter() - started) * 1000))
                 return result
-            approval_id = self.approval_store.request(call.agent_id, call.scope, call.id, call.name, call.arguments)
+            approval_id = self.approval_store.request(call.agent_id, call.scope, call.id, call.name, arguments)
             try:
                 approved = await self.approval_store.wait(approval_id)
             except asyncio.CancelledError:
@@ -218,7 +234,8 @@ class ToolExecutionLayer:
             output = None
             try:
                 output = await asyncio.wait_for(
-                    self.registry.execute(call.name, call.arguments, raise_errors=True),
+                    self.registry.execute(call.name, arguments, raise_errors=True,
+                                          approved_path=target if requires_review else None),
                     timeout=(SKILL_TOOLS.get(call.name, {}).get("timeout_seconds")
                              or (self.policy["delegation_timeout_seconds"] if call.name in {"delegate_task", "workflow_run"}
                                  else self.policy["call_timeout_seconds"])))
@@ -244,7 +261,10 @@ class ToolExecutionLayer:
                                         "error_status": getattr(provider_response, "status_code", None),
                                         "error_response": getattr(provider_response, "text", None)})
                 if not retry:
-                    result = ToolResult(f"tool failed: {type(error).__name__}", False,
+                    detail = f"tool failed: {type(error).__name__}"
+                    if call.name in READ_TOOLS or target is not None:
+                        detail += f": {error}"
+                    result = ToolResult(detail, False,
                                         "transient_exhausted" if self._retryable(call, error) else
                                         "invalid_output" if isinstance(error, OutputValidationError) else "execution_error",
                                         attempts, approval_id)

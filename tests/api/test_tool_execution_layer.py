@@ -236,7 +236,7 @@ def test_call_approval_uses_existing_inbox_and_never_mutates_agent_config(tmp_pa
 
 
 def test_unavailable_or_rejected_approval_prevents_side_effect(tmp_path, monkeypatch):
-    layer, scope, home = _layer(tmp_path, "write")
+    layer, scope, home = _layer(tmp_path, "write", require_approval=False)
     calls = []
 
     async def handler(*args, **kwargs):
@@ -244,7 +244,7 @@ def test_unavailable_or_rejected_approval_prevents_side_effect(tmp_path, monkeyp
         return ToolResult("written")
 
     monkeypatch.setattr(layer.registry, "execute", handler)
-    args = {"file_path": "x", "content": "y"}
+    args = {"file_path": "../x", "content": "y"}
     unavailable = asyncio.run(layer.execute(ToolCall("a", "research", scope, "write", args)))
     assert unavailable.error_code == "approval_unavailable" and calls == []
 
@@ -261,7 +261,7 @@ def test_unavailable_or_rejected_approval_prevents_side_effect(tmp_path, monkeyp
     layer.approval_store = Reject()
     rejected = asyncio.run(layer.execute(ToolCall("b", "research", scope, "write", args)))
     assert rejected.error_code == "approval_denied" and calls == []
-    assert not (home / "workspace" / "x").exists()
+    assert not (home / "x").exists()
 
 
 def test_approved_call_runs_real_write_handler_once(tmp_path):
@@ -277,9 +277,9 @@ def test_approved_call_runs_real_write_handler_once(tmp_path):
 
     layer, scope, home = _layer(tmp_path, "write", approval_store=Approve())
     result = asyncio.run(layer.execute(ToolCall("write-1", "research", scope, "write",
-                                                {"file_path": "approved.txt", "content": "done"})))
+                                                {"file_path": "../approved.txt", "content": "done"})))
     assert result.success and result.attempts == 1 and result.approval_id == "approval-1"
-    assert (home / "workspace" / "approved.txt").read_text() == "done"
+    assert (home / "approved.txt").read_text() == "done"
 
 
 def test_approval_does_not_restore_a_revoked_grant(tmp_path):
@@ -295,9 +295,9 @@ def test_approval_does_not_restore_a_revoked_grant(tmp_path):
 
     layer, scope, home = _layer(tmp_path, "write", approval_store=ApproveButRevoke())
     result = asyncio.run(layer.execute(ToolCall("write-2", "research", scope, "write",
-                                                {"file_path": "revoked.txt", "content": "never"})))
+                                                {"file_path": "../revoked.txt", "content": "never"})))
     assert not result.success and result.error_code == "grant_revoked"
-    assert not (home / "workspace" / "revoked.txt").exists()
+    assert not (home / "revoked.txt").exists()
 
 
 def test_config_cannot_make_write_automatically_replayable(tmp_path):
@@ -316,10 +316,10 @@ def test_api_waits_for_exact_tool_approval_before_writing(tmp_path, monkeypatch)
 
     async def generate(self, request):
         if request.messages[-1]["role"] == "tool":
-            assert "Wrote approved.txt" in request.messages[-1]["content"]
+            assert f"Wrote {home / 'approved.txt'}" in request.messages[-1]["content"]
             return ModelResult(text="文件已写入")
         return ModelResult(tool_calls=[ModelToolCall("write-1", "write",
-                                                     {"file_path": "approved.txt", "content": "approved"})])
+                                                     {"file_path": "../approved.txt", "content": "approved"})])
 
     monkeypatch.setattr("futurework.integrations.model_gateway.gateway.ModelGateway.generate", generate)
     app = create_app(home)
@@ -337,11 +337,41 @@ def test_api_waits_for_exact_tool_approval_before_writing(tmp_path, monkeypatch)
                 if approvals:
                     break
                 await asyncio.sleep(0.01)
-            assert approvals and not (home / "workspace" / "approved.txt").exists()
+            assert approvals and not (home / "approved.txt").exists()
+            assert approvals[0]["proposal"]["arguments"]["file_path"] == str(home / "approved.txt")
             approval_id = approvals[0]["id"]
             assert (await client.post(f"/api/v1/approvals/{approval_id}/decision",
                                       json={"decision": "approve"})).status_code == 200
             assert (await pending_send).status_code == 202
 
     asyncio.run(scenario())
-    assert (home / "workspace" / "approved.txt").read_text() == "approved"
+    assert (home / "approved.txt").read_text() == "approved"
+
+
+def test_local_reads_and_trusted_writes_ignore_legacy_review_list(tmp_path):
+    layer, scope, home = _layer(tmp_path, "write")
+    trusted = tmp_path / "trusted"
+    layer.config["tool_runtime"]["writable_roots"] = [str(trusted)]
+    layer.policy["require_approval_for"].extend(["write", "edit", "read_file", "find_files", "search_file_contents"])
+    for name in ["note.txt", str(trusted / "note.txt")]:
+        result = asyncio.run(layer.execute(ToolCall("w", "research", scope, "write",
+                                                   {"file_path": name, "content": "report"})))
+        assert result.success and not result.approval_id
+    external = tmp_path / "external"
+    external.mkdir()
+    note = external / "note.txt"
+    note.write_text("sample")
+    for tool, args, expected in [
+        ("read_file", {"file_path": str(note)}, "sample"),
+        ("find_files", {"path": str(external), "pattern": "*.txt"}, str(note)),
+        ("search_file_contents", {"path": str(external), "pattern": "sample"}, str(note)),
+    ]:
+        layer.registry = ToolRegistry("research", [tool], layer.config, scope=scope)
+        result = asyncio.run(layer.execute(ToolCall("r", "research", scope, tool, args)))
+        assert result.success and not result.approval_id and expected in result.content
+    link = home / "workspace" / "link"
+    link.symlink_to(note)
+    layer.registry = ToolRegistry("research", ["edit"], layer.config, scope=scope)
+    args = {"file_path": "link", "old_string": "sample", "new_string": "updated"}
+    result = asyncio.run(layer.execute(ToolCall("e", "research", scope, "edit", args)))
+    assert result.error_code == "approval_unavailable" and note.read_text() == "sample"

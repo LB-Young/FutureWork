@@ -24,7 +24,7 @@ def _candidate():
 def test_connector_skills_are_scoped_and_reference_existing_profiles(tmp_path):
     config = load_config(ensure_home(tmp_path / "home"))
     connector = next(item for item in config["agents"]["seed"] if item["id"] == "agent_connector")
-    assert connector["tools"] == ["load_skill"]
+    assert set(connector["tools"]) == {"load_skill", "read_file", "find_files", "search_file_contents"}
     assert connector["name"] == "Agent 集成工程师"
     assert {"inspect_agent_connection", "check_agent_connection", "register_external_agent"}.issubset(
         AgentRun.from_records(connector, [], config).tools)

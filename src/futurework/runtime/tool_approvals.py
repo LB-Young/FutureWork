@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from futurework.abilities.tools.common import WRITE_FIELDS
 from futurework.contexts.types import ScopeKey
 from futurework.database import utc_now
 from futurework.extension_system.skill_tools import SKILL_TOOLS
@@ -26,6 +27,8 @@ class ToolApprovalStore:
         proposal = {"kind": "tool_call", "call_id": call_id, "tool": name,
                     "arguments": arguments, "scope": f"{scope.kind}:{scope.id}"}
         description = f"工具调用待审批：{name}；参数：{json.dumps(arguments, ensure_ascii=False, sort_keys=True)}"
+        if name in WRITE_FIELDS:
+            description = f"申请单次写入授权目录外的文件 {arguments.get(WRITE_FIELDS[name])}\n{description}"
         expires_at = (datetime.now(timezone.utc) + timedelta(
             seconds=self.config["tool_execution"]["approval_wait_seconds"])).isoformat()
         with self.database.transaction() as connection:

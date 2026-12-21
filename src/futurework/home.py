@@ -347,8 +347,14 @@ def ensure_home(override: str | Path | None = None) -> Path:
             connector_file = target_dir / "agent_connector.toml"
             if connector_file.is_file():
                 connector = tomlkit.parse(connector_file.read_text(encoding="utf-8"))
+                original = connector.as_string()
                 if connector.get("name") == "小桥":
                     connector["name"] = "Agent 集成工程师"
+                if connector.get("tools") == ["load_skill"] and "file_tools_migrated" not in connector:
+                    connector["tools"] = ["load_skill", "find_files", "read_file", "search_file_contents"]
+                if "file_tools_migrated" not in connector:
+                    connector["file_tools_migrated"] = True
+                if connector.as_string() != original:
                     from futurework.abilities.tools.management import atomic_text
                     atomic_text(connector_file, tomlkit.dumps(connector))
         if category == "friends":

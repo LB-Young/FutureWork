@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -102,16 +103,16 @@ SCHEMAS = {
                        {"kind": {"type": "string", "enum": ["image_generation", "image_edit", "video_generation"]},
                         "prompt": {"type": "string"}, "image_url": {"type": "string"}}, ["kind", "prompt"]),
     "calculator": ("Evaluate basic arithmetic.", {"expression": {"type": "string"}}, ["expression"]),
-    "read_file": ("Read a workspace UTF-8 file with optional line bounds.",
+    "read_file": ("Read any accessible local UTF-8 file by absolute or workspace-relative path with optional line bounds.",
              {"file_path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["file_path"]),
-    "find_files": ("List workspace files matching a glob pattern.",
+    "find_files": ("List local files matching a relative glob. Set path to any local directory, including absolute paths.",
              {"pattern": {"type": "string"}, "path": {"type": "string"}, "limit": {"type": "integer"}}, ["pattern"]),
-    "search_file_contents": ("Search workspace text files with a regular expression.",
+    "search_file_contents": ("Search text files in any local directory (absolute path supported) with a regular expression.",
              {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"},
               "context": {"type": "integer"}, "limit": {"type": "integer"}}, ["pattern"]),
-    "write": ("Write a UTF-8 file in the workspace.",
+    "write": ("Write a UTF-8 file. Outside authorized directories approval is required.",
               {"file_path": {"type": "string"}, "content": {"type": "string"}}, ["file_path", "content"]),
-    "edit": ("Replace exact text in an existing workspace file.",
+    "edit": ("Replace exact text in a local file. Outside authorized directories approval is required.",
              {"file_path": {"type": "string"}, "old_string": {"type": "string"},
               "new_string": {"type": "string"}, "mode": {"type": "string"},
               "edits": {"type": "array", "items": {"type": "object"}}}, ["file_path"]),
@@ -138,7 +139,7 @@ SCHEMAS = {
                          "target_id": {"type": "string"}}, ["operation"]),
     "fetch_webpage": ("Fetch public web page text.",
                   {"url": {"type": "string"}, "max_length": {"type": "integer"}}, ["url"]),
-    "save_webpage_as_markdown": ("Fetch a public page and save readable Markdown in the workspace.",
+    "save_webpage_as_markdown": ("Fetch a public page and save Markdown. Outside authorized directories approval is required.",
                  {"url": {"type": "string"}, "output_path": {"type": "string"},
                   "overwrite": {"type": "boolean"}}, ["url"]),
     "bash": ("Execute an approved shell command in the workspace.",
@@ -229,7 +230,8 @@ class ToolRegistry:
             return ToolResult("invalid tool arguments", False)
         return None
 
-    def execute_sync(self, request: ToolRequest, *, raise_errors: bool = False) -> ToolResult:
+    def execute_sync(self, request: ToolRequest, *, raise_errors: bool = False,
+                     approved_path: Path | None = None) -> ToolResult:
         """Call a synchronous built-in handler after grant and argument checks."""
         denied = self._authorized(request)
         if denied:
@@ -244,7 +246,10 @@ class ToolRegistry:
             elif name in {"read_file", "find_files", "search_file_contents", "write", "edit"}:
                 handler = {"read_file": read_handler, "find_files": glob_handler, "search_file_contents": grep_handler,
                            "write": write_handler, "edit": edit_handler}[name]
-                content = handler.run(args, self.config)
+                if name in {"write", "edit"}:
+                    content = handler.run(args, self.config, approved_path=approved_path)
+                else:
+                    content = handler.run(args, self.config)
             elif name == "load_skill":
                 content = skill_handler.run(args, self.config, self.agent_id)
             else:
@@ -259,7 +264,8 @@ class ToolRegistry:
                 raise
             return ToolResult(f"tool failed: {type(error).__name__}", False)
 
-    async def execute(self, name: str, arguments: dict[str, Any], *, raise_errors: bool = False) -> ToolResult:
+    async def execute(self, name: str, arguments: dict[str, Any], *, raise_errors: bool = False,
+                     approved_path: Path | None = None) -> ToolResult:
         """Call the bound scoped, network, shell or synchronous ability handler."""
         request = ToolRequest(self.agent_id, name, arguments)
         denied = self._authorized(request)
@@ -348,12 +354,12 @@ class ToolRegistry:
                                                  for step_id, step in steps.items()}}
                 content = json.dumps(summary, ensure_ascii=False)
             elif name == "save_webpage_as_markdown":
-                content = await save_webpage_as_markdown_handler.run(arguments, self.config)
+                content = await save_webpage_as_markdown_handler.run(arguments, self.config, approved_path=approved_path)
             elif name == "bash":
                 content, success = await bash_handler.run(arguments, self.config)
                 return ToolResult(content, success)
             else:
-                return self.execute_sync(request, raise_errors=raise_errors)
+                return self.execute_sync(request, raise_errors=raise_errors, approved_path=approved_path)
             return ToolResult(content)
         except (OSError, ValueError, TypeError, KeyError, PermissionError, httpx.HTTPError,
                 AgentServiceError, GroupServiceError) as error:

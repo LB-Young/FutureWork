@@ -1,12 +1,14 @@
-"""Apply exact text replacements to one bounded workspace file."""
+"""Apply exact text replacements to one bounded local file."""
 
-from futurework.abilities.tools.common import replace_file, within, workspace
+from pathlib import Path
+
+from futurework.abilities.tools.common import display_path, replace_file, workspace, write_target
 
 
-def run(args: dict, config: dict) -> str:
+def run(args: dict, config: dict, *, approved_path: Path | None = None) -> str:
     """Replace one or several unique strings, then atomically write the result."""
     root = workspace(config)
-    path = within(root, args["file_path"])
+    path = write_target(config, args["file_path"], approved_path)
     maximum = config["tool_runtime"]["max_file_bytes"]
     if not path.is_file() or path.stat().st_size > maximum:
         raise ValueError("file unavailable or too large")
@@ -29,4 +31,4 @@ def run(args: dict, config: dict) -> str:
     if len(updated.encode("utf-8")) > maximum:
         raise ValueError("edited file exceeds limit")
     replace_file(path, updated)
-    return f"Edited {path.relative_to(root)}"
+    return f"Edited {display_path(root, path)}"
