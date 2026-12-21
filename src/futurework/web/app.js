@@ -320,8 +320,8 @@ function fillModelForm() {
   $('#modelAlias').readOnly = Boolean(item);
   $('#modelProvider').value = item?.provider || $('#providerChoice').value || modelCatalog.providers[0]?.id || '';
   $('#modelRemoteId').value = item?.remote_id || '';
-  $('#modelContext').value = item?.context_window || 4096;
-  $('#modelOutput').value = item?.max_output_tokens || 600;
+  $('#modelContext').value = item?.context_window ?? '';
+  $('#modelOutput').value = item?.max_output_tokens ?? modelCatalog.default_output_tokens;
   $('#modelType').value = item?.model_type || 'text';
   $('#modelTools').checked = item?.supports_tools ?? true;
   $('#modelDefaultStatus').textContent = `当前新建好友的默认模型：${modelCatalog.default_model}`;

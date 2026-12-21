@@ -35,6 +35,13 @@ def load_config(home: Path) -> dict:
     with DEFAULT_CONFIG.open("rb") as source:
         bundled = tomllib.load(source)
     config = _merge(bundled, raw["app"])
+    retries = config["model"]["truncation_retries"]
+    if type(retries) is not int or retries < 0:
+        raise ValueError("model.truncation_retries must be a non-negative integer")
+    for key in ("initial_tool_calls", "additional_tool_calls", "max_calls_per_round"):
+        value = config["tool_runtime"][key]
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"tool_runtime.{key} must be a positive integer")
     roots = config["tool_runtime"]["writable_roots"]
     if not isinstance(roots, list) or any(not isinstance(root, str) or not Path(root).expanduser().is_absolute() for root in roots):
         raise ValueError("tool_runtime.writable_roots must be a list of absolute directories")
@@ -60,10 +67,10 @@ def load_config(home: Path) -> dict:
     config["ui"]["assistant_role"] = assistant["role"]
     config["models"] = raw["models"]
     config["model_discovery"] = _merge({"refresh_seconds": 30, "timeout_seconds": 3,
-                                         "fallback_context_window": 4096, "max_context_window": 32768},
+                                         "fallback_context_window": 4096},
                                         raw["app"].get("model_discovery", {}))
     if any(type(config["model_discovery"].get(key)) is not int or config["model_discovery"][key] <= 0
-           for key in ("refresh_seconds", "timeout_seconds", "fallback_context_window", "max_context_window")):
+           for key in ("refresh_seconds", "timeout_seconds", "fallback_context_window")):
         raise ValueError("app.toml [model_discovery] requires positive integer values")
     with DEFAULT_RUNTIME.open("rb") as source:
         runtime_defaults = tomllib.load(source)
@@ -136,7 +143,7 @@ def load_config(home: Path) -> dict:
     if any(type(policy[key]) is not int or policy[key] < 1 for key in ("max_attempts", "max_input_chars", "max_output_chars")):
         raise ValueError("invalid tool execution integer limit")
     if any(type(policy[key]) not in (int, float) or policy[key] <= 0 for key in
-           ("base_backoff_seconds", "max_backoff_seconds", "call_timeout_seconds", "delegation_timeout_seconds", "approval_wait_seconds", "approval_poll_seconds")):
+           ("base_backoff_seconds", "max_backoff_seconds", "call_timeout_seconds", "approval_wait_seconds", "approval_poll_seconds")):
         raise ValueError("invalid tool execution duration")
     if policy["max_backoff_seconds"] < policy["base_backoff_seconds"]:
         raise ValueError("tool execution max backoff must cover base backoff")

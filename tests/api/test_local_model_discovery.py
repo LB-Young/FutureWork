@@ -22,7 +22,7 @@ def test_bootstrap_discovers_and_persists_local_models(tmp_path, monkeypatch):
                                               "model_info": {"qwen3.context_length": 8192}})
         if path == "/api/v1/models":
             return httpx.Response(200, json={"models": [{"type": "llm", "key": "local/phi",
-                "capabilities": {"trained_for_tool_use": True}, "max_context_length": 16384,
+                "capabilities": {"trained_for_tool_use": True}, "max_context_length": 131072,
                 "loaded_instances": []}]})
         raise AssertionError(path)
 
@@ -40,13 +40,14 @@ def test_bootstrap_discovers_and_persists_local_models(tmp_path, monkeypatch):
     saved = (home / "models.toml").read_text()
     assert 'remote_id = "qwen3:8b"' in saved
     assert 'remote_id = "local/phi"' in saved
+    assert "context_window = 131072" in saved
 
     with TestClient(create_app(home)) as client:
         second = client.get("/api/v1/bootstrap").json()
         assert first["models"] == second["models"]
         assert second["model_labels"] == labels
         page = client.get("/").text
-        assert "app.js?v=20261221-fold" in page
+        assert "app.js?v=20261221-tool-budget" in page
         assert 'id="settingsButton"' in page
         assert 'id="settingsPage"' in page
         assert 'class="brand-mark" role="img" aria-label="FutureWork"' in page

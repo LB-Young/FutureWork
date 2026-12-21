@@ -231,6 +231,16 @@ def ensure_home(override: str | Path | None = None) -> Path:
             target.write_bytes(source.read_bytes())
     migrate_tool_names(home)
     migrate_builtin_planner_names(home)
+    app_file = home / "app.toml"
+    app_doc = tomlkit.parse(app_file.read_text(encoding="utf-8"))
+    tool_settings = app_doc.get("tool_runtime", {})
+    if "max_rounds" in tool_settings:
+        del tool_settings["max_rounds"]
+        settings = app_doc.get("model", {})
+        if settings.get("max_output_tokens") == 600:
+            settings["max_output_tokens"] = 8192
+        from futurework.abilities.tools.management import atomic_text
+        atomic_text(app_file, tomlkit.dumps(app_doc))
     # Materialize packaged CLI profiles in the user's TOML, preserving connection overrides.
     backends_file = home / "agent_backends.toml"
     backends_doc = tomlkit.parse(backends_file.read_text(encoding="utf-8"))

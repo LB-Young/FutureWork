@@ -62,7 +62,9 @@ timeout_seconds = 30
 max_retries = 2
 retry_backoff_seconds = 0.5
 temperature = 0.4
-max_output_tokens = 600
+max_output_tokens = 8192
+# Retry only the truncated model turn with a more concise instruction.
+truncation_retries = 1
 system_prompt = "你是 FutureWork 团队中的 Agent。只回答当前任务，明确说明尚未执行的工作，不要声称调用了没有提供的工具。"
 mock_reply = "已记录你的消息。当前使用本地演示模型，尚未执行外部工具；配置模型 API 后可以生成实际回复。"
 
@@ -70,7 +72,6 @@ mock_reply = "已记录你的消息。当前使用本地演示模型，尚未执
 refresh_seconds = 30
 timeout_seconds = 3
 fallback_context_window = 4096
-max_context_window = 32768
 
 [permissions]
 available_tools = ["calculator", "read_file", "find_files", "search_file_contents", "write", "edit", "load_skill", "fetch_webpage", "save_webpage_as_markdown", "bash"]
@@ -81,7 +82,8 @@ approval_required_tools = ["write", "edit", "fetch_webpage", "save_webpage_as_ma
 workspace = "workspace"
 # Additional absolute directories where file tools may write without review.
 writable_roots = []
-max_rounds = 4
+initial_tool_calls = 200
+additional_tool_calls = 50
 max_calls_per_round = 3
 max_result_chars = 12000
 max_expression_chars = 100

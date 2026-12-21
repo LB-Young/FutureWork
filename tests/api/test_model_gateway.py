@@ -33,6 +33,7 @@ def test_deepseek_adapter_uses_environment_and_never_needs_a_file_key(tmp_path, 
     assert seen[0].url == "https://api.deepseek.com/chat/completions"
     assert seen[0].headers["authorization"] == "Bearer test-only-key"
     assert json.loads(seen[0].content)["model"] == "deepseek-flash"
+    assert json.loads(seen[0].content)["max_tokens"] == 8192
 
 
 def test_gateway_retries_a_transient_deepseek_response(tmp_path, monkeypatch):
@@ -88,3 +89,37 @@ def test_malformed_provider_output_is_kept_in_scoped_trace(tmp_path, monkeypatch
     assert trace[-1]["type"] == "model_error"
     assert trace[-1]["provider_status"] == 200
     assert trace[-1]["provider_response"] == '{"unexpected":"bad"}'
+
+
+def test_truncated_tool_turn_retries_without_replaying_tools(tmp_path, monkeypatch):
+    home = ensure_home(tmp_path / "home")
+    config = load_config(home)
+    config["models"]["models"]["default_fast"]["max_output_tokens"] = 600
+    seen = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        assert body["max_tokens"] == 600
+        if len(seen) == 3:
+            assert body["messages"][1:] == seen[1]["messages"][1:]
+            assert body["messages"][-1]["content"] == "5"
+            return httpx.Response(200, json={"choices": [{"message": {"content": "完成"}}]})
+        truncated = len(seen) == 2
+        call = {"id": "second" if truncated else "first", "type": "function",
+                "function": {"name": "calculator", "arguments": '{"expression":"2' if truncated else '{"expression":"2+3"}'}}
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "length" if truncated else "tool_calls",
+            "message": {"content": "", "tool_calls": [call]}}]})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(openai_chat.httpx, "AsyncClient", lambda **kwargs: original(
+        transport=httpx.MockTransport(handle), **kwargs))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only-key")
+    agent = {"id": "research", "name": "研究", "role": "分析", "model": "default_fast", "tools": ["calculator"]}
+    assert asyncio.run(respond(agent, [{"from": "me", "text": "算一下"}], config)) == "完成"
+    directory = home / "memory/agents/research"
+    assert len((directory / "tool_calls.jsonl").read_text().splitlines()) == 1
+    events = [json.loads(line) for line in (directory / "model_calls.jsonl").read_text().splitlines()]
+    assert [e["error_type"] for e in events if e["type"] == "model_error"] == ["ModelOutputTruncated"]
+    assert len(seen) == 3

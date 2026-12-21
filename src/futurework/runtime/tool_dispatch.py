@@ -48,7 +48,7 @@ SCHEMAS = {
     "delegate_task": ("Assign a task to an existing Agent friend or Team; XiaoWei only. "
                       "When find_friends_and_teams is granted, use it with query=task to search candidates, then set target_kind and target_id "
                       "to the chosen fixed target. If none fits, use manage_friend or manage_team first. "
-                      "Summarize only actual results.",
+                      "Assign at most once per recipient for each user message. Include the full goal in that assignment, then report actual results and blockers.",
                       {"request": {"type": "string"},
                        "target_kind": {"type": "string", "enum": [DELEGATION_AUTO, FRIEND, TEAM]},
                        "target_id": {"type": "string"}}, ["request"]),

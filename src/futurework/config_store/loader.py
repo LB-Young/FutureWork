@@ -6,6 +6,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from futurework.integrations.model_gateway.types import output_token_limit
 from futurework.extension_system.skill_loader import load_skills
 from futurework.extension_system.workflow_runner import WorkflowRunner
 from futurework.extension_system.mcp_client import MCPClient
@@ -142,7 +143,7 @@ def load_user_config(home: Path) -> dict:
         window = model.get("context_window")
         if type(window) is not int or window <= 0:
             raise ValueError(f"模型 {alias} 必须在 {home / 'models.toml'} 中配置正整数 context_window")
-        reserve = model.get("max_output_tokens", app.get("model", {}).get("max_output_tokens", 600))
+        reserve = output_token_limit(model, app.get("model", {}).get("max_output_tokens", 8192))
         if type(reserve) is not int or reserve <= 0 or (model.get("model_type", "text") in {"text", "vision"} and reserve >= window):
             raise ValueError(f"模型 {alias} 的 max_output_tokens 必须为正整数且小于 context_window")
     for agent_id, agent in agents.items():

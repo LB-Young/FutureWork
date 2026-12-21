@@ -52,3 +52,8 @@ allow_shell = true
 工具执行层先检查入参，再按权限与审批策略执行 handler，最后校验返回内容。每次调用的入参、输出或错误、审批决定及重试尝试写入当前作用域的 `tool_calls.jsonl`。HTTP `408`、`429`、`5xx`、超时和临时连接错误可能被判为暂时故障；只有配置为可重放的读类工具会自动重试。写文件、命令和定时任务创建不会自动重放，避免副作用重复发生。
 
 参数、审批、输出上限和重试策略分别在 `tools.toml`、`runtime.toml` 和 `app.toml` 中配置。旧工具名在 `futurework init` 时迁移为当前名称；原历史 JSONL 不改写。工具扩展的安装方式见 [Skill、MCP 与 Workflow](/docs/guide/abilities)，执行记录见[记忆与历史](/docs/guide/data-memory)。
+
+
+## 工具调用额度
+
+每个原生 Agent 的新任务默认有 200 次工具调用额度。同一轮请求的多个工具逐个计数。超过额度还需使用工具时，任务暂停并在待审批列表中请求增加 50 次。批准后原任务继续，每次用完都可以再申请。拒绝后 Agent 根据已有结果汇报。管理员可在 `app.toml` 的 `[tool_runtime]` 中调整 `initial_tool_calls` 与 `additional_tool_calls`。外接 Agent 的内部工具由各自执行器管理。

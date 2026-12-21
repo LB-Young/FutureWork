@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall
+from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall, output_token_limit
 from futurework.integrations.model_gateway.adapters.base import ModelAdapter, ModelResponseError
 from futurework.integrations.model_gateway.credentials import _local_env, api_key
 
@@ -122,7 +122,7 @@ class HttpProviderAdapter(ModelAdapter):
         overrides = extra.get("request", {})
         if not isinstance(overrides, dict):
             raise ValueError("extra_body.request 必须是 TOML 表")
-        request_body = {"max_completion_tokens": model.get("max_output_tokens", options["max_output_tokens"]),
+        request_body = {"max_completion_tokens": output_token_limit(model, options["max_output_tokens"]),
                         "messages": _messages(request), **overrides}
         temperature = model.get("temperature", options.get("temperature"))
         if temperature is not None:

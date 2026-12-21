@@ -28,3 +28,12 @@ class ModelResult:
 
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
+
+
+def output_token_limit(model: dict, default: int) -> int:
+    """Use the configured output budget and leave room for input in small windows."""
+    limit = model.get("max_output_tokens", default)
+    window = model.get("context_window")
+    if "max_output_tokens" not in model and type(window) is int and 1 < window <= limit:
+        return max(1, window // 2)
+    return limit

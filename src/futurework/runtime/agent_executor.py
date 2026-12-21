@@ -10,6 +10,7 @@ from futurework.contexts.store import MemoryStore
 from futurework.contexts.compactor import ContextCompactor
 from futurework.contexts.types import ScopeKey
 from futurework.abilities.tools.management import UserProfile
+from futurework.integrations.model_gateway.adapters.base import ModelOutputTruncated
 from futurework.integrations.model_gateway.gateway import ModelGateway
 from futurework.integrations.model_gateway.types import ModelRequest
 from futurework.runtime.run_spec import AgentRun
@@ -244,9 +245,15 @@ class AgentRuntime:
         tools = tools_for_run.schemas() if self.model_gateway.supports_tools(run.model_alias) else []
         delegated_task_id = None
         tool_used = False
-        for _ in range(self.config["tool_runtime"]["max_rounds"] + 1):
+        delegated_targets = set()
+        budget = self.config["tool_runtime"]["initial_tool_calls"]
+        increment = self.config["tool_runtime"]["additional_tool_calls"]
+        used = 0
+        budget_stop = ""
+        while True:
+            round_tools = [] if budget_stop else tools
             try:
-                compacted = await self.compactor.compact(ModelRequest(run.model_alias, messages, tools),
+                compacted = await self.compactor.compact(ModelRequest(run.model_alias, messages, round_tools),
                                                          run.scope, run.agent_id, run_id)
             except Exception as error:
                 if trace:
@@ -262,7 +269,11 @@ class AgentRuntime:
             provider_messages = [{key: value for key, value in item.items()
                                   if key in {"role", "content", "tool_calls", "tool_call_id", "name"}}
                                  for item in messages]
-            request = ModelRequest(alias=run.model_alias, messages=provider_messages, tools=tools)
+            if not round_tools and tools:
+                provider_messages[0]["content"] += (
+                    f"\n{budget_stop} 根据已有结果直接回复，说明已完成的步骤和仍待处理的事项。"
+                    "没有成功执行的配置或操作不得报告为完成。")
+            request = ModelRequest(alias=run.model_alias, messages=provider_messages, tools=round_tools)
             async def generate_traced():
                 model_call_id = str(uuid4())
                 if trace:
@@ -304,29 +315,70 @@ class AgentRuntime:
                         "response": asdict(result),
                     })
                 return result
+            # Regenerate only the incomplete turn. Previous tool results remain in the request.
+            retries = self.config["model"]["truncation_retries"]
             try:
-                result = await retry_operation(generate_traced, self.config["retry"]["agent_retry"])
+                for attempt in range(retries + 1):
+                    try:
+                        result = await retry_operation(generate_traced, self.config["retry"]["agent_retry"])
+                        break
+                    except ModelOutputTruncated:
+                        if attempt == retries:
+                            raise
+                        system_message = dict(provider_messages[0])
+                        system_message["content"] += (
+                            "\n上一次输出达到长度上限，未执行该轮工具。请精简回复和工具参数，"
+                            "每次只调用一个工具，确保 JSON 完整。委派时引用文件路径，避免复制文档。")
+                        request = ModelRequest(run.model_alias, [system_message, *provider_messages[1:]], round_tools)
+            except ModelOutputTruncated:
+                raise
             except Exception as error:
                 if tool_used:
                     raise UncertainOutcomeError("Agent failed after tool activity; automatic replay is unsafe") from error
                 raise
             if not result.tool_calls:
                 return AgentResponse(result.text, delegated_task_id)
-            if not tools or len(result.tool_calls) > self.config["tool_runtime"]["max_calls_per_round"]:
+            if not round_tools or len(result.tool_calls) > self.config["tool_runtime"]["max_calls_per_round"]:
                 raise RuntimeError("模型工具调用超出权限或限额")
             messages.append({"role": "assistant", "content": result.text,
                              "message_id": str(uuid4()),
                              "tool_calls": [{"id": call.id, "type": "function", "function": {"name": call.name,
                                              "arguments": json.dumps(call.arguments)}} for call in result.tool_calls]})
             for call in result.tool_calls:
+                if used == budget and not budget_stop:
+                    if self.approval_store is None:
+                        budget_stop = "工具额度已用完，当前入口没有审批通道。"
+                    else:
+                        approval_id = self.approval_store.request_budget(
+                            run.agent_id, run.name, run.scope, run_id, used, increment)
+                        try:
+                            if await self.approval_store.wait(approval_id, indefinite=True):
+                                budget += increment
+                            else:
+                                budget_stop = "工具额度未获追加。"
+                        except asyncio.CancelledError:
+                            self.approval_store.cancel(approval_id)
+                            raise
+                if budget_stop:
+                    messages.append({"role": "tool", "tool_call_id": call.id,
+                                     "message_id": str(uuid4()), "content": budget_stop + " 本次工具未执行。"})
+                    continue
+                used += 1
+                if call.name == "delegate_task":
+                    target = (call.arguments.get("target_kind", "auto"), call.arguments.get("target_id", ""))
+                    if all(isinstance(part, str) for part in target) and target in delegated_targets:
+                        messages.append({"role": "tool", "tool_call_id": call.id, "message_id": str(uuid4()),
+                                         "content": "本条消息已向该接收方委派。请使用前次委派的结果汇报进展，不要重复派单。"})
+                        continue
                 tool_used = True
                 output = await tool_executor.execute(ToolCall(call.id, run.agent_id, run.scope,
                                                               call.name, call.arguments))
                 if call.name == "delegate_task" and output.success:
                     try:
-                        delegated_task_id = json.loads(output.content).get("task_id")
-                        if delegated_task_id:
-                            task_id = delegated_task_id
+                        new_task_id = json.loads(output.content).get("task_id")
+                        if new_task_id:
+                            delegated_targets.add(target)
+                            task_id = delegated_task_id = new_task_id
                     except (ValueError, TypeError):
                         pass
                 content = output.content if output.success else (
@@ -334,4 +386,3 @@ class AgentRuntime:
                     "Choose another safe approach or explain the failure to the user.")
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": content,
                                  "message_id": str(uuid4())})
-        raise RuntimeError("模型工具调用超过最大轮数")

@@ -317,3 +317,42 @@ def test_assistant_settings_follow_friend_approval_flow(tmp_path):
         "tools": [tool for tool in updated["tools"] if tool != "delegate_task"], "approval": True})
     assert revised.json()["status"] == "updated"
     assert "delegate_task" not in client.get("/api/v1/agents/assistant").json()["tools"]
+
+
+def test_repeated_delegation_creates_one_task_and_finishes_with_report(tmp_path, monkeypatch):
+    async def fake_generate(self, request):
+        if "你的名字是小未" not in request.messages[0]["content"]:
+            return ModelResult("接入文档已读，配置仍待完成。")
+        if not request.tools:
+            assert any("已向该接收方委派" in item["content"] for item in request.messages if item["role"] == "tool")
+            return ModelResult("文档已读，接入尚未完成。")
+        return ModelResult(tool_calls=[ToolCall(str(uuid4()), "delegate_task", {
+            "request": "查看接入文档", "target_kind": "agent", "target_id": "agent_connector",
+        })])
+
+    monkeypatch.setattr(ModelGateway, "generate", fake_generate)
+    app = create_app(sample_home(tmp_path / "home"))
+    app.state.config["tool_runtime"]["initial_tool_calls"] = 1
+    app.state.config["tool_runtime"]["additional_tool_calls"] = 1
+    approvals = app.state.task_runtime.agent.approval_store
+    asked = []
+
+    async def decide(approval_id, *, indefinite):
+        assert indefinite
+        with app.state.database.transaction() as connection:
+            proposal = json.loads(connection.execute(
+                "SELECT proposal FROM approvals WHERE id=?", (approval_id,)).fetchone()[0])
+        asked.append(proposal["used"])
+        app.state.task_runtime.agent.agent_service.decide_approval(
+            approval_id, "approve" if len(asked) <= 2 else "reject")
+        return len(asked) <= 2
+
+    monkeypatch.setattr(approvals, "wait", decide)
+    client = TestClient(app)
+    response = send(client, "assistant", "接入外部 Agent")
+    assert response.status_code == 202
+    messages = app.state.database.messages("assistant", 20)
+    assert sum("已将任务交给" in message["text"] for message in messages) == 1
+    assert messages[-1]["text"] == "文档已读，接入尚未完成。"
+    assert asked == [1, 2, 3]
+    assert client.get(f"/api/v1/tasks/{response.json()['task_id']}").json()["status"] == "completed"

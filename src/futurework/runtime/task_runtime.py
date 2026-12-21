@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextvars import ContextVar
 
+from futurework.integrations.model_gateway.adapters.base import ModelOutputTruncated
 from futurework.runtime.team_runtime import TeamRuntime
 from futurework.runtime.agent_executor import AgentRuntime
 from futurework.runtime.tool_approvals import ToolApprovalStore
@@ -114,6 +115,8 @@ class TaskRuntime:
         except Exception as error:
             task.status = "failed"
             reason = error.user_detail if isinstance(error, ExternalAgentFailure) else type(error).__name__
+            if isinstance(error, ModelOutputTruncated):
+                reason = str(error)
             with self.database.transaction() as connection:
                 self.message_service.insert(
                     connection, params.conversation_id, "system", "系统",

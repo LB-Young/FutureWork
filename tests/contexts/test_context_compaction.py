@@ -107,7 +107,8 @@ def test_each_alias_uses_its_own_window_and_output_reserve(tmp_path):
     large = compactor.evaluate(ModelRequest("large", request))
     assert small.should_compact
     assert not large.should_compact
-    assert large.remaining_tokens - small.remaining_tokens == 32768 - 4096
+    assert large.remaining_tokens == 32768 - large.input_tokens - 8192
+    assert small.remaining_tokens == 4096 - small.input_tokens - 2048
 
 
 def test_uncompressible_fixed_prompt_raises_before_provider_call(tmp_path):

@@ -66,7 +66,6 @@ class LocalModelDiscovery:
                     if alias in self.config["models"]["models"]:
                         continue
                     window = info.get("context_window") or settings["fallback_context_window"]
-                    window = max(1024, min(window, settings["max_context_window"]))
                     additions[alias] = {"provider": provider_id, "remote_id": name,
                                         "context_window": window, "supports_tools": info.get("supports_tools", False)}
             if additions:
@@ -116,8 +115,8 @@ class LocalModelDiscovery:
                         detail.raise_for_status()
                         data = detail.json()
                         info = data.get("model_info") or {}
-                        lengths = [value for key, value in info.items() if key.endswith(".context_length") and type(value) is int]
-                        return name, {"context_window": min(lengths) if lengths else None,
+                        lengths = [value for key, value in info.items() if key.endswith(".context_length") and type(value) is int and value > 1]
+                        return name, {"context_window": max(lengths) if lengths else None,
                                       "supports_tools": "tools" in data.get("capabilities", [])}
                     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
                         return name, {}
@@ -140,8 +139,8 @@ class LocalModelDiscovery:
                 instances = item.get("loaded_instances") or [{}]
                 for instance in instances:
                     name = instance.get("id") or item["key"]
-                    context = (instance.get("config") or {}).get("context_length") or item.get("max_context_length")
-                    models[name] = {"context_window": context if type(context) is int else None,
+                    context = item.get("max_context_length") or (instance.get("config") or {}).get("context_length")
+                    models[name] = {"context_window": context if type(context) is int and context > 1 else None,
                                     "supports_tools": bool(caps.get("trained_for_tool_use"))}
             return "lmstudio", endpoint, models, ""
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):

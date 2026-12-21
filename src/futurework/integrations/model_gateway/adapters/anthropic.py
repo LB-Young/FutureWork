@@ -4,7 +4,7 @@ import json
 
 import httpx
 
-from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall
+from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall, output_token_limit
 from futurework.integrations.model_gateway.adapters.base import ModelAdapter, ModelResponseError
 from futurework.integrations.model_gateway.credentials import api_key
 
@@ -50,7 +50,7 @@ class AnthropicAdapter(ModelAdapter):
                     content = converted
                 turns.append({"role": item["role"], "content": content})
         body = {"model": model["remote_id"], "system": system, "messages": turns,
-                "max_tokens": model.get("max_output_tokens", options["max_output_tokens"])}
+                "max_tokens": output_token_limit(model, options["max_output_tokens"])}
         if model.get("temperature", options.get("temperature")) is not None:
             body["temperature"] = model.get("temperature", options["temperature"])
         if request.tools and model.get("supports_tools", True):

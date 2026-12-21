@@ -237,7 +237,7 @@ class ToolExecutionLayer:
                     self.registry.execute(call.name, arguments, raise_errors=True,
                                           approved_path=target if requires_review else None),
                     timeout=(SKILL_TOOLS.get(call.name, {}).get("timeout_seconds")
-                             or (self.policy["delegation_timeout_seconds"] if call.name in {"delegate_task", "workflow_run"}
+                             or (None if call.name in {"delegate_task", "workflow_run"}
                                  else self.policy["call_timeout_seconds"])))
                 result = self._validate_output(call, output)
                 result = ToolResult(result.content, result.success, result.error_code,

@@ -14,6 +14,10 @@ class ModelResponseError(RuntimeError):
         self.status_code = status_code
 
 
+class ModelOutputTruncated(ModelResponseError):
+    """The provider stopped generation at its token limit before dispatch."""
+
+
 class ModelAdapter(ABC):
     """Hold one provider/model configuration and translate its request protocol."""
 

@@ -150,16 +150,16 @@ def test_existing_model_windows_are_added_only_for_matching_builtins(tmp_path):
     original = models.read_text()
     models.write_text(original.replace("[models.default_fast]\ncontext_window = 128000",
                                        "[models.default_fast]")
-                      .replace("[models.ollama_local]\n# Ollama often serves a smaller num_ctx than the model's advertised maximum.\ncontext_window = 4096",
-                               "[models.ollama_local]\n# Ollama often serves a smaller num_ctx than the model's advertised maximum."))
+                      .replace("[models.ollama_local]\n# Model limit. For an Ollama server with a lower num_ctx, set its effective window here.\ncontext_window = 32768",
+                               "[models.ollama_local]\n# Model limit. For an Ollama server with a lower num_ctx, set its effective window here."))
     ensure_home(home)
     import tomllib
     with models.open("rb") as source:
         configured = tomllib.load(source)["models"]
     assert configured["default_fast"]["context_window"] == 128000
-    assert configured["ollama_local"]["context_window"] == 4096
+    assert configured["ollama_local"]["context_window"] == 32768
     models.write_text(models.read_text().replace('remote_id = "qwen2.5:7b"', 'remote_id = "qwen3:0.6b"')
-                      .replace("context_window = 4096\n", "", 1))
+                      .replace("context_window = 32768\n", "", 1))
     ensure_home(home)
     import pytest
     with pytest.raises(ValueError, match="ollama_local.*context_window"):

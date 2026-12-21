@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import tomlkit
 
 from futurework.environment import NAME, ensure_environment_file, load_environment
+from futurework.integrations.model_gateway.types import output_token_limit
 from futurework.integrations.model_gateway.credentials import api_key
 
 
@@ -51,11 +52,12 @@ class ModelConfigService:
                                 "has_key": bool(api_key(item)), "allow_no_key": item.get("allow_no_key", False)}
                                for name, item in providers.items()],
                 "models": [{"alias": alias, "provider": item["provider"], "remote_id": item["remote_id"],
-                            "context_window": item["context_window"], "max_output_tokens": item.get("max_output_tokens"),
+                            "context_window": item["context_window"], "max_output_tokens": output_token_limit(item, self.config["model"]["max_output_tokens"]),
                             "supports_tools": item.get("supports_tools", True), "model_type": item.get("model_type", "text"),
                             "used_by": usage.get(alias, [])}
                            for alias, item in models.items()],
-                "default_model": self.config["model"]["default_model"]}
+                "default_model": self.config["model"]["default_model"],
+                "default_output_tokens": self.config["model"]["max_output_tokens"]}
 
     def save_provider(self, name: str, adapter: str, base_url: str, *, key: str = "",
                       approve_key_change: bool = False) -> dict:

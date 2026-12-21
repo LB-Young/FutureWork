@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from futurework.contexts.store import MemoryStore
 from futurework.contexts.types import ScopeKey
-from futurework.integrations.model_gateway.types import ModelRequest
+from futurework.integrations.model_gateway.types import ModelRequest, output_token_limit
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +43,7 @@ class ContextCompactor:
         """Count system, conversation, tools, and structure against the chosen alias."""
         model = self.models[request.alias]
         window = model["context_window"]
-        reserve = model.get("max_output_tokens", self.default_output_tokens)
+        reserve = output_token_limit(model, self.default_output_tokens)
         if type(window) is not int or window <= 0 or type(reserve) is not int or reserve <= 0:
             raise ValueError("model context_window and max_output_tokens must be positive integers")
         if reserve >= window:

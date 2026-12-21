@@ -23,13 +23,25 @@ class ToolApprovalStore:
 
     def request(self, agent_id: str, scope: ScopeKey, call_id: str, name: str, arguments: dict) -> str:
         """Save a reviewable proposal and notify the selected conversation."""
-        approval_id = str(uuid4())
         proposal = {"kind": "tool_call", "call_id": call_id, "tool": name,
                     "arguments": arguments, "scope": f"{scope.kind}:{scope.id}"}
         description = f"工具调用待审批：{name}；参数：{json.dumps(arguments, ensure_ascii=False, sort_keys=True)}"
         if name in WRITE_FIELDS:
             description = f"申请单次写入授权目录外的文件 {arguments.get(WRITE_FIELDS[name])}\n{description}"
-        expires_at = (datetime.now(timezone.utc) + timedelta(
+        return self._insert(agent_id, scope, proposal, description)
+
+    def request_budget(self, agent_id: str, name: str, scope: ScopeKey, run_id: str,
+                       used: int, increment: int) -> str:
+        """Request more calls for this run without expiring while the user decides."""
+        return self._insert(
+            agent_id, scope, {"kind": "tool_budget", "run_id": run_id, "increment": increment, "used": used},
+            f"{name} 已用完本次任务的 {used} 次工具调用额度。是否增加 {increment} 次并继续？",
+            expires_at="9999-12-31T23:59:59+00:00")
+
+    def _insert(self, agent_id: str, scope: ScopeKey, proposal: dict, description: str,
+                expires_at: str | None = None) -> str:
+        approval_id = str(uuid4())
+        expires_at = expires_at or (datetime.now(timezone.utc) + timedelta(
             seconds=self.config["tool_execution"]["approval_wait_seconds"])).isoformat()
         with self.database.transaction() as connection:
             connection.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
@@ -41,23 +53,12 @@ class ToolApprovalStore:
 
     def request_external(self, agent_id: str, scope: ScopeKey, event: dict) -> str:
         """Bind one external Agent operation to the normal approval inbox."""
-        approval_id = str(uuid4())
         proposal = {"kind": "external_operation", "external_id": event["id"],
                     "operation": event.get("operation"), "details": event.get("details")}
         description = f"{agent_id} 请求审批：{event['description']}"
-        expires_at = (datetime.now(timezone.utc) + timedelta(
-            seconds=self.config["tool_execution"]["approval_wait_seconds"])).isoformat()
-        with self.database.transaction() as connection:
-            connection.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
-                               (approval_id, scope.id, agent_id, description,
-                                json.dumps(proposal, ensure_ascii=False), expires_at, utc_now()))
-            self.message_service.insert(connection, scope.id, "system", "系统", description,
-                                        approval_id=approval_id)
-            self.database.emit(connection, "approval.created", {"approval_id": approval_id,
-                                                                  "conversation_id": scope.id})
-        return approval_id
+        return self._insert(agent_id, scope, proposal, description)
 
-    async def wait(self, approval_id: str) -> bool:
+    async def wait(self, approval_id: str, *, indefinite: bool = False) -> bool:
         """Poll one durable decision until approval, rejection or timeout."""
         policy = self.config["tool_execution"]
         deadline = asyncio.get_running_loop().time() + policy["approval_wait_seconds"]
@@ -68,12 +69,12 @@ class ToolApprovalStore:
                 return False
             if row["status"] == "approved":
                 return True
-            if asyncio.get_running_loop().time() >= deadline:
+            if not indefinite and asyncio.get_running_loop().time() >= deadline:
                 with self.database.transaction() as connection:
                     connection.execute("UPDATE approvals SET status='expired', decided_at=? WHERE id=? AND status='pending'",
                                        (utc_now(), approval_id))
                 return False
-            await asyncio.sleep(min(policy["approval_poll_seconds"], max(0.01, deadline - asyncio.get_running_loop().time())))
+            await asyncio.sleep(policy["approval_poll_seconds"])
 
     def still_granted(self, agent_id: str, tool_name: str) -> bool:
         """Recheck the current Agent grant after a potentially long approval wait."""

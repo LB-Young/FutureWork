@@ -218,7 +218,7 @@ class AgentService:
             if row["status"] != "pending" or row["expires_at"] <= utc_now():
                 raise AgentServiceError(409, "approval is no longer pending")
             proposal = json.loads(row["proposal"])
-            is_tool_call = proposal.get("kind") in {"tool_call", "external_operation"}
+            is_tool_call = proposal.get("kind") in {"tool_call", "external_operation", "tool_budget"}
             if decision == "approve" and not is_tool_call:
                 self.apply_patch(connection, write_config, row["agent_id"], json.loads(row["proposal"]))
             status = "approved" if decision == "approve" else "rejected"

@@ -4,8 +4,8 @@ import json
 
 import httpx
 
-from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall
-from futurework.integrations.model_gateway.adapters.base import ModelAdapter, ModelResponseError
+from futurework.integrations.model_gateway.types import ModelRequest, ModelResult, ToolCall, output_token_limit
+from futurework.integrations.model_gateway.adapters.base import ModelAdapter, ModelOutputTruncated, ModelResponseError
 from futurework.integrations.model_gateway.credentials import api_key
 
 
@@ -21,7 +21,7 @@ class OpenAIChatAdapter(ModelAdapter):
             raise RuntimeError(f"缺少模型密钥环境变量 {env_name}")
         url = provider["base_url"].rstrip("/") + "/chat/completions"
         body = {"model": model["remote_id"], "messages": request.messages,
-                "max_tokens": model.get("max_output_tokens", options["max_output_tokens"])}
+                "max_tokens": output_token_limit(model, options["max_output_tokens"])}
         if model.get("temperature", options.get("temperature")) is not None:
             body["temperature"] = model.get("temperature", options["temperature"])
         if request.tools and model.get("supports_tools", True):
@@ -35,7 +35,13 @@ class OpenAIChatAdapter(ModelAdapter):
             )
             response.raise_for_status()
             try:
-                message = response.json()["choices"][0]["message"]
+                choice = response.json()["choices"][0]
+                if choice.get("finish_reason") == "length":
+                    raise ModelOutputTruncated(
+                        f"模型 {request.alias} 输出被截断（本轮上限 {body['max_tokens']} tokens），"
+                        "本轮工具未执行。请在设置中提高模型最大输出长度或缩短任务描述",
+                        response.text, response.status_code)
+                message = choice["message"]
                 content = message.get("content") or ""
                 calls = [ToolCall(id=item["id"], name=item["function"]["name"],
                                   arguments=json.loads(item["function"].get("arguments") or "{}"))
