@@ -304,10 +304,16 @@ function fillProviderForm() {
   const dependentModels = item ? modelCatalog.models.filter((model) => model.provider === item.id) : [];
   $('#providerId').value = item?.id || '';
   $('#providerId').readOnly = Boolean(item);
-  $('#providerAdapter').value = item?.adapter === 'anthropic_messages' ? 'anthropic_messages' : 'openai_chat';
+  $('#providerAdapter').value = item?.adapter ?? 'openai_chat';
+  const fileManaged = item?.adapter === 'http_provider';
+  $('#providerAdapter').disabled = fileManaged;
+  $('#providerUrl').readOnly = fileManaged;
+  $('#providerKey').disabled = fileManaged;
+  $('#saveProvider').disabled = fileManaged;
   $('#providerUrl').value = item?.base_url || '';
   $('#providerKey').value = '';
   $('#providerKeyStatus').textContent = item ? (item.has_key ? '密钥已配置。留空可保持原值。' : item.allow_no_key ? '本地服务无需密钥。' : '尚未配置密钥。') : '新建云平台时填写密钥；本地服务可留空。';
+  if (fileManaged) $('#providerKeyStatus').textContent = '公司 HTTP 代理请在 models.toml 和 .env 中维护。';
   $('#deleteProvider').disabled = !item || dependentModels.length > 0;
   $('#deleteProvider').title = dependentModels.length ? `请先删除或迁移 ${dependentModels.length} 个模型` : '';
   $('#providerDeleteStatus').textContent = dependentModels.length
@@ -321,7 +327,12 @@ function fillModelForm() {
   $('#modelProvider').value = item?.provider || $('#providerChoice').value || modelCatalog.providers[0]?.id || '';
   $('#modelRemoteId').value = item?.remote_id || '';
   $('#modelContext').value = item?.context_window ?? '';
-  $('#modelOutput').value = item?.max_output_tokens ?? modelCatalog.default_output_tokens;
+  const defaultOutput = modelCatalog.default_output_tokens ?? 8192;
+  const configuredOutput = item && 'configured_output_tokens' in item
+    ? item.configured_output_tokens : item?.max_output_tokens;
+  $('#modelOutput').value = configuredOutput ?? defaultOutput;
+  $('#modelOutputHint').textContent = configuredOutput == null && Number.isInteger(item?.max_output_tokens) && item.max_output_tokens < defaultOutput
+    ? `默认 ${defaultOutput} tokens，受上下文长度限制，当前实际使用 ${item.max_output_tokens} tokens。` : '';
   $('#modelType').value = item?.model_type || 'text';
   $('#modelTools').checked = item?.supports_tools ?? true;
   $('#modelDefaultStatus').textContent = `当前新建好友的默认模型：${modelCatalog.default_model}`;
@@ -371,10 +382,14 @@ async function deleteProviderSettings() {
 
 async function saveModelSettings() {
   const alias = $('#modelAlias').value.trim();
+  const item = modelCatalog.models.find((entry) => entry.alias === alias);
+  const output = Number($('#modelOutput').value);
+  const inherited = (!item || ('configured_output_tokens' in item && item.configured_output_tokens == null))
+    && output === modelCatalog.default_output_tokens;
   try {
     modelCatalog = await api('/models/aliases', { method: 'PUT', body: JSON.stringify({
       alias, provider: $('#modelProvider').value, remote_id: $('#modelRemoteId').value.trim(),
-      context_window: Number($('#modelContext').value), max_output_tokens: Number($('#modelOutput').value),
+      context_window: Number($('#modelContext').value), max_output_tokens: inherited ? null : output,
       supports_tools: $('#modelTools').checked, model_type: $('#modelType').value
     }) });
     await refresh({ includeMessages: false });
@@ -428,7 +443,12 @@ function openSettings() {
   $('#drawerAvatar').style.cssText = `background:${agent.color};color:${agent.ink}`;
   $('#drawerAvatar').textContent = agent.icon;
   $('#modelSelect').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(bootstrap.model_labels?.[model] || model)}</option>`).join('');
-  $('#modelSelect').value = agent.model;
+  const modelSelect = $('#modelSelect');
+  if (agent.model && !bootstrap.models.includes(agent.model)) {
+    modelSelect.add(new Option(`${agent.model}（当前不可用）`, agent.model));
+  }
+  modelSelect.value = agent.model || bootstrap.models[0] || '';
+  if (!modelSelect.value) modelSelect.add(new Option('暂无可用模型', ''));
   $('#approvalToggle').checked = agent.approval;
   const configurableTools = agent.id === 'assistant' ? bootstrap.assistant_tools : agent.id === 'skill_manager' ? bootstrap.ability_engineer_tools : bootstrap.tools;
   $('#toolToggles').innerHTML = configurableTools.map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-tool="${escapeHtml(tool)}" ${agent.tools.includes(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
@@ -485,7 +505,10 @@ function newAgentSelections() {
 
 function renderNewAgentCapabilities() {
   $('#newAgentModel').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(bootstrap.model_labels?.[model] || model)}</option>`).join('');
-  $('#newAgentModel').value = bootstrap.assistant.model;
+  const newAgentModel = $('#newAgentModel');
+  const preferred = modelCatalog?.default_model || bootstrap.assistant.model;
+  newAgentModel.value = bootstrap.models.includes(preferred) ? preferred : bootstrap.models[0] || '';
+  if (!newAgentModel.value) newAgentModel.add(new Option('暂无可用模型', ''));
   const defaults = new Set(['calculator', 'read_file', 'find_files', 'search_file_contents', 'load_skill']);
   $('#newAgentTools').innerHTML = bootstrap.tools.map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-new-agent-tool value="${escapeHtml(tool)}" ${defaults.has(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
   for (const [kind, container] of [['skills', 'newAgentSkills'], ['workflows', 'newAgentWorkflows'], ['mcp', 'newAgentMcp']]) {

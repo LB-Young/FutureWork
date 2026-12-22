@@ -16,6 +16,14 @@ def test_model_settings_create_provider_model_and_default(tmp_path, monkeypatch)
         model = {"alias": "my_model", "provider": "my_local", "remote_id": "qwen3:8b",
                  "context_window": 8192, "max_output_tokens": 1000, "supports_tools": True, "model_type": "text"}
         assert client.put("/api/v1/models/aliases", json=model).status_code == 200
+        catalog = client.get("/api/v1/models/config").json()
+        assert catalog["default_output_tokens"] == 8192
+        assert next(m for m in catalog["models"] if m["alias"] == "my_model")["configured_output_tokens"] == 1000
+        inherited = client.put("/api/v1/models/aliases", json={**model, "max_output_tokens": None})
+        assert inherited.status_code == 200
+        entry = next(m for m in inherited.json()["models"] if m["alias"] == "my_model")
+        assert entry["configured_output_tokens"] is None
+        assert entry["max_output_tokens"] == 4096
         assert "my_model" in client.get("/api/v1/bootstrap").json()["models"]
         assert client.put("/api/v1/models/default", json={"alias": "my_model"}).status_code == 200
         assert client.get("/api/v1/models/config").json()["default_model"] == "my_model"
@@ -23,6 +31,7 @@ def test_model_settings_create_provider_model_and_default(tmp_path, monkeypatch)
         saved = tomllib.load(source)
     assert saved["providers"]["my_local"]["base_url"] == provider["base_url"]
     assert saved["models"]["my_model"]["remote_id"] == "qwen3:8b"
+    assert "max_output_tokens" not in saved["models"]["my_model"]
     with (home / "app.toml").open("rb") as source:
         assert tomllib.load(source)["model"]["default_model"] == "my_model"
     with TestClient(create_app(home)) as client:

@@ -52,7 +52,8 @@ class ModelConfigService:
                                 "has_key": bool(api_key(item)), "allow_no_key": item.get("allow_no_key", False)}
                                for name, item in providers.items()],
                 "models": [{"alias": alias, "provider": item["provider"], "remote_id": item["remote_id"],
-                            "context_window": item["context_window"], "max_output_tokens": output_token_limit(item, self.config["model"]["max_output_tokens"]),
+                            "context_window": item["context_window"], "configured_output_tokens": item.get("max_output_tokens"),
+                            "max_output_tokens": output_token_limit(item, self.config["model"]["max_output_tokens"]),
                             "supports_tools": item.get("supports_tools", True), "model_type": item.get("model_type", "text"),
                             "used_by": usage.get(alias, [])}
                            for alias, item in models.items()],
@@ -131,23 +132,28 @@ class ModelConfigService:
         load_environment(self.home)
 
     def save_model(self, alias: str, provider: str, remote_id: str, context_window: int,
-                   max_output_tokens: int, supports_tools: bool, model_type: str) -> dict:
+                   max_output_tokens: int | None, supports_tools: bool, model_type: str) -> dict:
         if not ID.fullmatch(alias) or provider not in self.config["models"]["providers"] or not remote_id.strip():
             raise ValueError("模型别名、平台或模型 ID 无效")
         if model_type not in {"text", "vision", "image_generation", "image_edit", "video_generation"}:
             raise ValueError("模型类型无效")
-        if type(context_window) is not int or type(max_output_tokens) is not int or not 0 < max_output_tokens < context_window <= 10000000:
+        if (type(context_window) is not int or not 2 <= context_window <= 10000000
+                or (max_output_tokens is not None and not 0 < max_output_tokens < context_window)):
             raise ValueError("上下文窗口须大于最大输出长度")
         if len(remote_id) > 300:
             raise ValueError("模型 ID 过长")
         model = {"provider": provider, "remote_id": remote_id.strip(), "context_window": context_window,
-                 "max_output_tokens": max_output_tokens, "supports_tools": supports_tools,
+                 "supports_tools": supports_tools,
                  "model_type": model_type}
+        if max_output_tokens is not None:
+            model["max_output_tokens"] = max_output_tokens
         with self.lock:
             path = self.home / "models.toml"
             document = tomlkit.parse(path.read_text(encoding="utf-8"))
             table = document["models"].get(alias)
             table = table if table is not None else tomlkit.table()
+            if max_output_tokens is None and "max_output_tokens" in table:
+                del table["max_output_tokens"]
             for name, value in model.items():
                 table[name] = value
             document["models"][alias] = table
@@ -156,6 +162,8 @@ class ModelConfigService:
                 discovery["excluded_aliases"] = [item for item in discovery["excluded_aliases"] if item != alias]
             self._replace(path, tomlkit.dumps(document))
             self.config["models"]["models"][alias] = {**self.config["models"]["models"].get(alias, {}), **model}
+            if max_output_tokens is None:
+                self.config["models"]["models"][alias].pop("max_output_tokens", None)
             if discovery:
                 self.config["models"]["discovery"] = dict(discovery)
             self.config["model"]["available_models"] = list(self.config["models"]["models"])

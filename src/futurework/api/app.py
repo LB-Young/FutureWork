@@ -81,7 +81,7 @@ class ModelConfigInput(BaseModel):
     provider: str
     remote_id: str
     context_window: int
-    max_output_tokens: int
+    max_output_tokens: int | None
     supports_tools: bool = True
     model_type: str = "text"
 
