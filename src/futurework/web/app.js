@@ -15,6 +15,10 @@ async function refreshApprovals() {
     const hasNew = items.some((item) => !pendingApprovals.some((old) => old.id === item.id));
     const changed = JSON.stringify(items) !== JSON.stringify(pendingApprovals);
     pendingApprovals = items;
+    if (changed) {
+      updateStatuses();
+      if (!approvalOnly) renderActivity();
+    }
     if (hasNew && !approvalOnly) showToast('有新审批请求，请查看「待我审批」');
     if (approvalOnly && (changed || !$('#activityList').querySelector('[data-review]'))) renderActivity();
     updateApprovalBadge();
@@ -45,6 +49,9 @@ function renderApproval(item) {
 let messages = [];
 const pendingMessages = new Map();
 const drafts = new Map();
+const historyViews = new Map();
+const currentView = () => historyViews.get(selected) || 'latest';
+let historyRequest = 0;
 let selected = 'assistant';
 let railView = 'assistant';
 let expanded = false;
@@ -63,6 +70,68 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character
 const renderMessageText = (value) => window.FutureWorkMessages.render(value);
 const itemById = (id) => [...agents, ...groups].find((item) => item.id === id);
 const avatar = (item, className = '') => `<span class="avatar ${className}" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</span>`;
+
+let running = new Set();
+let activityKnown = false;
+let snapshotRequest = 0;
+const sending = new Map();
+const stateNames = { idle: '空闲', sending: '发送中', running: '执行中', waiting: '待审批', unknown: '同步中' };
+
+function runState(id) {
+  if (pendingApprovals.some((a) => a.conversation_id === id ||
+      (a.agent_id === id && ['tool_call', 'external_operation', 'tool_budget'].includes(a.proposal?.kind)))) return 'waiting';
+  if (running.has(id)) return 'running';
+  if ([...sending.values()].includes(id)) return 'sending';
+  return activityKnown ? 'idle' : 'unknown';
+}
+
+function statusLabel(id) {
+  const state = runState(id);
+  return `<span class="run-state" data-run="${escapeHtml(id)}" data-state="${state}">${stateNames[state]}</span>`;
+}
+
+function updateStatuses() {
+  if (!bootstrap) return;
+  document.querySelectorAll('[data-run]').forEach((node) => {
+    const state = runState(node.dataset.run);
+    if (node.dataset.state !== state) {
+      node.dataset.state = state;
+      node.textContent = stateNames[state];
+    }
+  });
+  const ids = ['assistant', ...agents.map(a => a.id), ...groups.map(g => g.id)];
+  const states = ids.map(runState);
+  const busy = states.filter(s => s === 'running' || s === 'sending').length;
+  const waiting = states.filter(s => s === 'waiting').length;
+  $('#teamState').textContent = busy ? '团队工作中' : waiting ? '等待审批' : activityKnown ? '团队空闲' : '同步中';
+  $('#teamCount').textContent = `${busy} 个执行中 · ${waiting} 个待审批`;
+  for (const [button, list] of [['#homeButton', ['assistant']], ['#railAgents', agents.map(a => a.id)], ['#railGroups', groups.map(g => g.id)]]) {
+    const states = list.map(runState);
+    $(button).dataset.busy = states.includes('waiting') ? 'waiting' : states.some(s => ['sending','running'].includes(s)) ? 'running' : '';
+  }
+}
+
+function applySnapshot(ids) {
+  ++snapshotRequest;
+  running = new Set(ids);
+  activityKnown = true;
+  for (const [key, id] of sending) if (running.has(id)) sending.delete(key);
+  updateStatuses();
+  if (bootstrap && !approvalOnly) renderActivity();
+}
+
+async function syncActivity() {
+  const request = ++snapshotRequest;
+  try {
+    const ids = await api('/activity', { cache: 'no-store' });
+    if (request === snapshotRequest) applySnapshot(ids);
+  } catch {
+    if (request !== snapshotRequest) return;
+    activityKnown = false;
+    running.clear();
+    updateStatuses();
+  }
+}
 
 async function api(path, options = {}) {
   const response = await fetch(`${clientConfig.apiBase}${path}`, {
@@ -93,14 +162,15 @@ function formatTime(value) {
 async function refresh({ includeMessages = true } = {}) {
   const view = expanded ? 'all' : 'recent';
   const requestedConversation = selected;
+  const requestId = includeMessages ? ++historyRequest : null;
   const requests = [api('/bootstrap'), api(`/inbox?view=${view}`)];
-  if (includeMessages) requests.push(api(`/conversations/${encodeURIComponent(selected)}/messages`));
+  if (includeMessages) requests.push(api(`/conversations/${encodeURIComponent(selected)}/messages?view=${currentView()}`));
   const results = await Promise.all(requests);
+  if (includeMessages && (requestId !== historyRequest || requestedConversation !== selected)) return;
   bootstrap = results[0];
   agents = bootstrap.agents;
   groups = bootstrap.groups;
   activity = results[1];
-  if (includeMessages && requestedConversation !== selected) return refresh();
   if (includeMessages) {
     const saved = results[2];
     for (const item of saved) {
@@ -112,7 +182,7 @@ async function refresh({ includeMessages = true } = {}) {
     messages = [...saved, ...pending];
   }
   renderContacts(); renderChat(); renderActivity();
-  const latest = includeMessages ? messages.at(-1) : null;
+  const latest = includeMessages ? messages.findLast(item => item.sender_kind !== 'compaction') : null;
   if (latest && requestedConversation !== 'assistant' && latest.from !== 'me') {
     await api(`/conversations/${encodeURIComponent(requestedConversation)}/read`, {
       method: 'POST', body: JSON.stringify({ message_id: latest.id })
@@ -125,11 +195,21 @@ async function refresh({ includeMessages = true } = {}) {
 function renderContacts() {
   $('#agentCount').textContent = String(agents.length + 1).padStart(2, '0');
   $('#groupsToggle em').textContent = String(groups.length).padStart(2, '0');
-  $('#teamCount').textContent = `${agents.length + 1} 位 Agent 正在协作`;
-  const assistantRow = `<button class="contact-row assistant-contact ${selected === 'assistant' ? 'selected' : ''}" data-contact="assistant"><span class="avatar assistant-avatar">✦</span><span class="contact-copy"><strong>${escapeHtml(bootstrap.ui.assistant_name)}</strong><small>${escapeHtml(bootstrap.ui.assistant_role)}</small></span><span class="pinned-label">置顶</span></button>`;
-  $('#agentList').innerHTML = assistantRow + agents.map((agent) => `<button class="contact-row ${selected === agent.id ? 'selected' : ''}" data-contact="${agent.id}">${avatar(agent)}<span class="contact-copy"><strong>${escapeHtml(agent.name)}</strong><small>${escapeHtml(agent.role)}</small></span><span class="tiny-dot"></span></button>`).join('');
-  $('#groupList').innerHTML = groups.map((group) => `<button class="contact-row ${selected === group.id ? 'selected' : ''}" data-contact="${group.id}">${avatar(group)}<span class="contact-copy"><strong>${escapeHtml(group.name)}</strong><small>${escapeHtml(group.role)}</small></span></button>`).join('');
+  updateStatuses();
+  const assistantRow = `<button class="contact-row assistant-contact ${selected === 'assistant' ? 'selected' : ''}" data-contact="assistant"><span class="avatar assistant-avatar">✦</span><span class="contact-copy"><strong>${escapeHtml(bootstrap.ui.assistant_name)}</strong><small>${escapeHtml(bootstrap.ui.assistant_role)}</small></span>${statusLabel('assistant')}</button>`;
+  $('#agentList').innerHTML = assistantRow + agents.map((agent) => `<button class="contact-row ${selected === agent.id ? 'selected' : ''}" data-contact="${agent.id}">${avatar(agent)}<span class="contact-copy"><strong>${escapeHtml(agent.name)}</strong><small>${escapeHtml(agent.role)}</small></span>${statusLabel(agent.id)}</button>`).join('');
+  $('#groupList').innerHTML = groups.map((group) => `<button class="contact-row ${selected === group.id ? 'selected' : ''}" data-contact="${group.id}">${avatar(group)}<span class="contact-copy"><strong>${escapeHtml(group.name)}</strong><small>${escapeHtml(group.role)}</small></span>${statusLabel(group.id)}</button>`).join('');
   document.querySelectorAll('[data-contact]').forEach((button) => button.addEventListener('click', () => selectConversation(button.dataset.contact)));
+}
+
+function renderSummary(message) {
+  const actor = message.actor_id === 'assistant' ? bootstrap.ui.assistant_name :
+    itemById(message.actor_id)?.name || message.actor_id;
+  return `<section class="history-summary">
+    <div class="summary-meta"><strong>上下文压缩 · 第 ${escapeHtml(message.stage)} 次</strong>
+    <span>${escapeHtml(actor)} · ${formatTime(message.created_at)}</span></div>
+    <div class="message-content">${renderMessageText(message.text || '本次压缩未保留摘要正文')}</div>
+  </section>`;
 }
 
 function renderChat() {
@@ -138,16 +218,33 @@ function renderChat() {
   if (!assistant && !item) { selected = 'assistant'; return renderChat(); }
   $('#chatAvatar').outerHTML = assistant ? '<div class="avatar assistant-avatar" id="chatAvatar">✦</div>' : `<div class="avatar" id="chatAvatar" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</div>`;
   $('#chatTitle').innerHTML = assistant ? `${escapeHtml(bootstrap.ui.assistant_name)} <span class="assistant-label">${escapeHtml(bootstrap.ui.assistant_role)}</span>` : `${escapeHtml(item.name)} <span class="assistant-label">${agents.includes(item) ? 'Agent 好友' : '协作群聊'}</span>`;
+  $('#chatTitle').insertAdjacentHTML('beforeend', statusLabel(selected));
+  $('#chatTitle [data-run]').setAttribute('role', 'status');
   $('#chatSubtitle').textContent = `${assistant ? '在线 · 随时为你协调团队' : item.role}${bootstrap.model_provider === 'mock' ? ' · 本地演示模式' : ''}`;
   $('#agentSettings').hidden = !assistant && !agents.includes(item);
   $('#messageInput').placeholder = assistant ? `给${bootstrap.ui.assistant_name}发消息，或安排一个任务…` : `给${item.name}发消息…`;
   $('#suggestions').hidden = !assistant || messages.length > 0;
   $('#suggestions').innerHTML = bootstrap.ui.suggestions.map((prompt) => `<button data-prompt="${escapeHtml(prompt)}">${escapeHtml(prompt)}</button>`).join('');
   document.querySelectorAll('[data-prompt]').forEach((button) => button.addEventListener('click', () => { $('#messageInput').value = button.dataset.prompt; $('#messageForm').requestSubmit(); }));
+  const mode = currentView();
+  document.querySelectorAll('[data-history]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.history === mode));
+  });
+  const hasSummary = messages.some(message => message.sender_kind === 'compaction');
+  const marker = mode === 'all' ? '全部原始消息' : hasSummary ? '对话记录' : '暂无压缩摘要 · 已显示全部消息';
   const welcome = assistant && !messages.length
     ? `<div class="welcome"><img src="futurework.svg" width="68" height="68" alt="FutureWork"><h1>你好，我是${escapeHtml(bootstrap.ui.assistant_name)}</h1><p>说说今天想做什么，我来协调团队。</p></div>`
-    : '<div class="day-marker">对话记录</div>';
-  $('#chatBody').innerHTML = welcome + messages.map((message) => {
+    : `<div class="day-marker">${marker}</div>`;
+  const body = $('#chatBody');
+  const latestReply = messages.findLast(message => message.sender_kind === 'agent');
+  const lastId = messages.at(-1)?.id || '';
+  const keepPosition = body.dataset.conversation === selected && body.dataset.lastId === lastId && body.dataset.view === mode;
+  const previousTop = body.scrollTop;
+  body.dataset.conversation = selected;
+  body.dataset.lastId = lastId;
+  body.dataset.view = mode;
+  body.innerHTML = welcome + messages.map((message) => {
+    if (message.sender_kind === 'compaction') return renderSummary(message);
     const own = message.from === 'me';
     const speakerAgent = agents.find((agent) => agent.name === message.speaker);
     const face = assistant || message.speaker === bootstrap.ui.assistant_name
@@ -155,7 +252,7 @@ function renderChat() {
     const approvalCard = message.approval ? `<div class="task-card"><span class="task-card-label">待我审批</span><h4>${escapeHtml(message.approval_description)}</h4><button class="approve-action" data-approval="${message.approval_id}" data-decision="approve">批准</button><button class="approve-action" data-approval="${message.approval_id}" data-decision="reject" style="margin-left:15px;color:#a08373">拒绝</button></div>` : '';
     const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${escapeHtml(message.task_id)}">查看任务分派</button><button class="task-cancel" data-task="${escapeHtml(message.task_id)}">终止任务</button></div>` : '';
     const deliveryCard = message.deliveryError ? `<div class="delivery-error">发送状态尚未确认 <button class="retry-message" data-message="${escapeHtml(message.client_message_id)}">用同一消息 ID 重试</button></div>` : '';
-    return `<div class="message-row ${own ? 'mine' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble"><div class="message-content">${renderMessageText(message.text)}</div>${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
+    return `<div class="message-row ${own ? 'mine' : message === latestReply ? 'latest-reply' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble"><div class="message-content">${renderMessageText(message.text)}</div>${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
   }).join('');
   document.querySelectorAll('.approve-action').forEach((button) => button.addEventListener('click', () => decideApproval(button.dataset.approval, button.dataset.decision)));
   document.querySelectorAll('.task-action').forEach((button) => button.addEventListener('click', () => viewTask(button.dataset.task)));
@@ -164,11 +261,22 @@ function renderChat() {
     const message = pendingMessages.get(button.dataset.message);
     if (message) void deliverMessage(message);
   }));
-  $('#chatBody').scrollTop = $('#chatBody').scrollHeight;
+  const lastReply = body.querySelector('.latest-reply:last-child');
+  if (keepPosition) body.scrollTo({ top: previousTop, behavior: 'instant' });
+  else if (lastReply && lastReply.offsetHeight > body.clientHeight) {
+    // Start long replies at their first line, without moving the outer page.
+    const top = body.scrollTop + lastReply.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+    body.scrollTo({ top, behavior: 'instant' });
+  } else body.scrollTop = body.scrollHeight;
 }
 
 function renderActivity() {
-  $('#activityTitle').innerHTML = `${approvalOnly ? '待我审批' : '最近动态'} <span class="activity-count" id="activityCount">${String(approvalOnly ? pendingApprovals.length : activity.length).padStart(2, '0')}</span>`;
+  const rows = [...activity];
+  for (const id of new Set([...running, ...sending.values(), ...pendingApprovals.map(a => a.conversation_id)])) {
+    if (rows.some(row => row.id === id) || (id !== 'assistant' && !itemById(id))) continue;
+    rows.unshift({ id, kind: groups.some(g => g.id === id) ? 'group' : 'agent', text: '' });
+  }
+  $('#activityTitle').innerHTML = `${approvalOnly ? '待我审批' : '最近动态'} <span class="activity-count" id="activityCount">${String(approvalOnly ? pendingApprovals.length : rows.length).padStart(2, '0')}</span>`;
   $('#activityUpdated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   if (approvalOnly) {
     $('#activityList').innerHTML = pendingApprovals.map(renderApproval).join('') ||
@@ -176,10 +284,11 @@ function renderActivity() {
     document.querySelectorAll('[data-review] [data-decision]').forEach((button) => {
       button.onclick = () => decideApproval(button.closest('[data-review]').dataset.review, button.dataset.decision);
     });
-  } else $('#activityList').innerHTML = activity.length ? activity.map((entry) => {
-    const item = itemById(entry.id);
+  } else $('#activityList').innerHTML = rows.length ? rows.map((entry) => {
+    const item = entry.id === 'assistant' ? { ...bootstrap.ui, name: bootstrap.ui.assistant_name,
+      role: bootstrap.ui.assistant_role, icon: '✦', color: '#dcf6ee', ink: '#097965' } : itemById(entry.id);
     if (!item) return '';
-    return `<button class="activity-card" data-activity="${entry.id}"><div class="card-top">${avatar(item)}<span class="card-title"><strong>${escapeHtml(item.name)}${entry.unread ? '<span class="unread-dot"></span>' : ''}</strong><small>${entry.kind === 'group' ? '协作群聊' : escapeHtml(item.role)}</small></span><span class="card-time">${formatTime(entry.time)}</span></div><p>${escapeHtml(window.FutureWorkMessages.preview(entry.text))}</p><div class="card-footer"><span>${entry.kind === 'group' ? escapeHtml(item.role) : 'Agent 好友'}</span><span class="${entry.approval_count ? 'approval-status' : 'status'}">${entry.approval_count ? '● ' : ''}${escapeHtml(entry.status)}</span></div></button>`;
+    return `<button class="activity-card" data-activity="${entry.id}"><div class="card-top">${avatar(item)}<span class="card-title"><strong>${escapeHtml(item.name)}${entry.unread ? '<span class="unread-dot"></span>' : ''}</strong><small>${entry.kind === 'group' ? '协作群聊' : escapeHtml(item.role)}</small></span><span class="card-time">${formatTime(entry.time)}</span></div><p>${escapeHtml(window.FutureWorkMessages.preview(entry.text))}</p><div class="card-footer">${statusLabel(entry.id)}<span>${entry.unread ? '有新消息' : entry.kind === 'group' ? '协作群聊' : entry.id === 'assistant' ? '个人助理' : 'Agent 好友'}</span></div></button>`;
   }).join('') : `<div class="empty-state">暂无对话</div>`;
   document.querySelectorAll('[data-activity]').forEach((button) => button.addEventListener('click', () => selectConversation(button.dataset.activity)));
   $('#allFilter').classList.toggle('active', !approvalOnly);
@@ -204,6 +313,9 @@ async function selectConversation(id) {
 async function deliverMessage(message) {
   if (message.sending) return;
   message.sending = true;
+  sending.set(message.client_message_id, message.conversation_id);
+  updateStatuses();
+  if (!approvalOnly) renderActivity();
   message.deliveryError = false;
   if (selected === message.conversation_id) renderChat();
   try {
@@ -226,6 +338,9 @@ async function deliverMessage(message) {
     }
   } finally {
     message.sending = false;
+    sending.delete(message.client_message_id);
+    updateStatuses();
+    void syncActivity();
     if (selected === message.conversation_id) {
       try { await refresh(); } catch (error) { showToast(error.message); }
     }
@@ -468,6 +583,8 @@ function openSettings() {
   const agent = selected === 'assistant' ? bootstrap.assistant : agents.find((item) => item.id === selected);
   if (!agent) return;
   settingsAgent = agent;
+  $('#drawerState').dataset.run = selected;
+  updateStatuses();
   $('#settingsDrawer').querySelectorAll('.capability-section').forEach((section) => { section.open = false; });
   const external = agent.execution_kind && agent.execution_kind !== 'native';
   $('#settingsDrawer').querySelectorAll('.form-section, #saveSettings').forEach((element) => { element.hidden = external; });
@@ -655,6 +772,7 @@ function connectEvents() {
   clearTimeout(reconnectTimer);
   eventSource?.close();
   eventSource = new EventSource(`${clientConfig.apiBase}/events?after=${lastSequence}`);
+  eventSource.addEventListener('activity.snapshot', (event) => applySnapshot(JSON.parse(event.data)));
   const onEvent = (event) => {
     if (event.type.startsWith('approval.')) void refreshApprovals();
     lastSequence = Math.max(lastSequence, Number(event.lastEventId) || 0);
@@ -669,6 +787,52 @@ function connectEvents() {
     reconnectTimer = setTimeout(connectEvents, clientConfig.eventReconnectMs);
   };
 }
+
+function toggleHistory(open) {
+  $('#historyOptions').hidden = !open;
+  $('#historyToggle').setAttribute('aria-expanded', String(open));
+}
+
+$('#historyToggle').addEventListener('click', () => toggleHistory($('#historyOptions').hidden));
+for (const type of ['click', 'focusin']) {
+  document.addEventListener(type, event => {
+    if (!event.target.closest('.history-picker')) toggleHistory(false);
+  });
+}
+$('.history-picker').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    toggleHistory(false);
+    $('#historyToggle').focus();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    toggleHistory(true);
+    const options = [...document.querySelectorAll('[data-history]')];
+    const index = options.indexOf(document.activeElement);
+    const direction = event.key === 'ArrowDown' ? 1 : -1;
+    (index < 0 ? $('[data-history][aria-pressed=true]') :
+      options[(index + direction + options.length) % options.length]).focus();
+  }
+});
+
+document.querySelectorAll('[data-history]').forEach(button => {
+  button.addEventListener('click', async () => {
+    const id = selected;
+    const previous = currentView();
+    toggleHistory(false);
+    $('#historyToggle').focus();
+    const next = button.dataset.history;
+    if (previous === next) return;
+    historyViews.set(id, next);
+    try {
+      await refresh();
+    } catch (error) {
+      if (selected === id && currentView() === next) {
+        historyViews.set(id, previous);
+        showToast(`切换对话视图失败：${error.message}`);
+      }
+    }
+  });
+});
 
 $('#messageForm').addEventListener('submit', sendMessage);
 $('#attachButton').addEventListener('click', () => $('#imageInput').click());
@@ -789,10 +953,13 @@ $('#chatMore').addEventListener('click', () => showToast(`当前模型模式：$
   try {
     clientConfig = await (await fetch('/config.json')).json();
     await refresh();
-    await refreshApprovals();
+    await Promise.all([refreshApprovals(), syncActivity()]);
+    setInterval(() => {
+      if (!document.hidden && eventSource?.readyState !== EventSource.OPEN) void syncActivity();
+    }, clientConfig.activityPollMs);
     setInterval(refreshApprovals, clientConfig.approvalPollMs);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) void refreshApprovals();
+      if (!document.hidden) { void refreshApprovals(); void syncActivity(); }
     });
     connectEvents();
   } catch (error) { $('#chatBody').innerHTML = `<div class="empty-state">无法连接后端：${escapeHtml(error.message)}</div>`; }

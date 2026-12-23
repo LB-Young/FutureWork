@@ -8,6 +8,7 @@ import re
 from contextlib import asynccontextmanager, suppress
 from html import escape
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -22,6 +23,7 @@ from futurework.abilities.tools.schedule import ScheduleStore
 from futurework.database import Database
 from futurework.config_store.writer import ConfigStore
 from futurework.contexts.store import MemoryStore
+from futurework.contexts.types import ScopeKey
 from futurework.home import ensure_home
 from futurework.runtime.run_params import RunParams
 from futurework.runtime.task_runtime import RequestConflict, TaskRuntime
@@ -399,9 +401,13 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         return group_service.create(body.name, body.member_ids, body.mode)
 
     @app.get("/api/v1/conversations/{conversation_id}/messages")
-    def messages(conversation_id: str):
-        get_conversation(conversation_id)
-        return database.messages(conversation_id, config["server"]["message_history_limit"])
+    def messages(conversation_id: str, view: Literal["latest", "all", "stages"] | None = None):
+        """Keep the bounded API default, with explicit full-history views for the chat UI."""
+        conversation = get_conversation(conversation_id)
+        if view is None:
+            return database.messages(conversation_id, config["server"]["message_history_limit"])
+        return memory_store.history_view(ScopeKey(conversation["kind"], conversation_id),
+                                         database.messages(conversation_id, -1), view)
 
     @app.post("/api/v1/images", status_code=201)
     def upload_image(body: ImageUpload):
@@ -518,12 +524,22 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         except ValueError as error:
             raise HTTPException(404 if str(error) == "task not found" else 409, str(error)) from error
 
+    @app.get("/api/v1/activity")
+    async def active_conversations():
+        """Snapshot live conversation IDs without exposing prompts or persisted task history."""
+        return sorted(agent_runtime.active)
+
     @app.get("/api/v1/events")
     async def events(request: Request, after: int = 0):
         async def stream():
             sequence = max(0, after)
             idle = 0.0
+            previous = None
             while not await request.is_disconnected():
+                active = sorted(agent_runtime.active)
+                if active != previous:
+                    previous = active
+                    yield f"event: activity.snapshot\ndata: {json.dumps(active)}\n\n"
                 found = database.events_after(sequence, config["server"]["event_batch_size"])
                 for event in found:
                     sequence = event["sequence"]

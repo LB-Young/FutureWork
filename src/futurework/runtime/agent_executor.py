@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from collections import Counter
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from uuid import uuid4
 
@@ -47,6 +49,18 @@ class AgentRuntime:
         self.agent_service = None
         self.group_service = None
         self.workflow_executor = None
+        self.active: Counter[str] = Counter()
+
+    @contextmanager
+    def track_activity(self, conversation_id: str):
+        """Keep concurrent turns visible until the last one exits, including cancellation."""
+        self.active[conversation_id] += 1
+        try:
+            yield
+        finally:
+            self.active[conversation_id] -= 1
+            if not self.active[conversation_id]:
+                del self.active[conversation_id]
 
     async def respond(self, agent: dict, history: list[dict], scope: ScopeKey | None = None) -> str:
         """Convert persistence records into a scoped execution object."""
@@ -83,6 +97,11 @@ class AgentRuntime:
         return (await self.run_with_result(run)).text
 
     async def run_with_result(self, run: AgentRun) -> AgentResponse:
+        """Track direct, delegated, external, workflow and group member turns."""
+        with self.track_activity(run.agent_id):
+            return await self._execute_turn(run)
+
+    async def _execute_turn(self, run: AgentRun) -> AgentResponse:
         """Run one Agent loop with bounded model recovery and tool feedback."""
         run_id = str(uuid4())
         trace = self.config["trace"]["enabled"]

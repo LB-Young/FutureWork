@@ -407,3 +407,79 @@ def test_delegated_registration_corrects_invalid_fields_before_one_review(tmp_pa
     with (home / "agent_backends.toml").open("rb") as source:
         profile = tomllib.load(source)["profiles"]["papers_studio_http"]
     assert profile["endpoint"] == endpoint and profile["health_path"] == "/health"
+
+
+def test_live_activity_tracks_overlapping_turns_and_group_members(tmp_path, monkeypatch):
+    """Concurrent, cancelled and group turns must leave an accurate runtime snapshot."""
+    import httpx
+
+    app = create_app(sample_home(tmp_path / "home"))
+    runtime = app.state.task_runtime.agent
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def generate(self, request):
+        entered.set()
+        await release.wait()
+        return ModelResult("收到")
+
+    monkeypatch.setattr(ModelGateway, "generate", generate)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async def snapshot():
+                return (await client.get("/api/v1/activity")).json()
+
+            async def post(target):
+                return await client.post(f"/api/v1/conversations/{target}/messages",
+                                         json={"client_message_id": str(uuid4()), "body": "hi"})
+
+            assert await snapshot() == []
+            with runtime.track_activity("code"):
+                first = asyncio.create_task(post("code"))
+                await asyncio.wait_for(entered.wait(), 3)
+                assert await snapshot() == ["code"]
+                first.cancel()
+                await first
+                assert await snapshot() == ["code"]
+            assert await snapshot() == []
+            entered.clear()
+            group = next(g for g in app.state.database.groups() if g["mode"] == "swarm")
+            task = asyncio.create_task(post(group["id"]))
+            await asyncio.wait_for(entered.wait(), 3)
+            active = await snapshot()
+            assert group["id"] in active and set(group["members"]).intersection(active)
+            release.set()
+            assert (await task).status_code == 202
+            assert await snapshot() == []
+
+    asyncio.run(scenario())
+
+
+def test_history_views_follow_compaction_sources_without_truncating_chat(tmp_path):
+    """Display summaries at their actual source boundaries, never as stored chat messages."""
+    app = create_app(sample_home(tmp_path / "home"))
+    client = TestClient(app)
+    app.state.config["server"]["message_history_limit"] = 2
+    store = app.state.memory_store
+    scope = ScopeKey("agent", "code")
+    service = MessageService(app.state.database)
+    with app.state.database.transaction() as connection:
+        ids = [service.insert(connection, "code", "agent", "测试", str(i))["id"] for i in range(6)]
+    path = "/api/v1/conversations/code/messages"
+    assert len(client.get(path).json()) == 2
+    assert [m["id"] for m in client.get(path + "?view=latest").json()] == ids
+    for stage, refs in enumerate(([ids[0], ids[1]], ["s0", ids[2], ids[3], "tool-id"]), 1):
+        store.record(scope, "compactions", {
+            "type": "context_compaction", "summary_message_id": f"s{stage - 1}",
+            "source_ids": refs, "source_start_message_id": ids[0], "source_end_message_id": refs[-1],
+            "summary": f"摘要 {stage}", "source_messages": ["private trace"]})
+    latest = client.get(path + "?view=latest").json()
+    assert [m["id"] for m in latest] == ["s1", *ids[4:]]
+    assert latest[0]["stage"] == 2 and latest[0]["text"] == "摘要 2"
+    assert "source_messages" not in latest[0]
+    assert [m["id"] for m in client.get(path + "?view=all").json()] == ids
+    assert [m["id"] for m in client.get(path + "?view=stages").json()] == [
+        *ids[:2], "s0", *ids[2:4], "s1", *ids[4:]]
+    assert "摘要 2" not in client.get("/api/v1/conversations/assistant/messages?view=stages").text
+    assert client.get(path + "?view=invalid").status_code == 422

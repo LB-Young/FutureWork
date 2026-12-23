@@ -4,6 +4,7 @@
 .message-row:not(.mine)>div:last-child{min-width:0;max-width:calc(100% - 41px);width:fit-content}
 .message-row:not(.mine) .bubble{max-width:100%}
 .message-row .bubble{min-width:0;max-height:33vh;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;word-break:break-word;-webkit-overflow-scrolling:touch}
+.message-row.latest-reply .bubble{max-height:none;overflow:visible}
 .message-row .bubble a{overflow-wrap:anywhere;word-break:break-word}
 .activity-card{min-width:0;overflow:hidden}
 .activity-card p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;max-height:calc(33vh - 120px);overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
@@ -125,3 +126,38 @@
 .review-description{margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;font-size:13px;line-height:1.6}
 .review-actions{display:flex;flex-wrap:wrap;gap:8px}
 .review-actions button{padding:8px 12px}
+
+/* Live conversation state, shared by contacts, thread header and activity cards. */
+.run-state{display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;font-size:11px;font-weight:500;letter-spacing:0;line-height:18px;color:#637773;vertical-align:middle}
+.run-state::before{content:"";width:6px;height:6px;border-radius:50%;background:#a0b1ac}
+.run-state[data-state=running],.run-state[data-state=sending]{color:#007461;font-weight:600}
+.run-state[data-state=running]::before,.run-state[data-state=sending]::before{background:#08a383;animation:work-pulse 1.65s ease-out infinite}
+.run-state[data-state=waiting]{color:#935710;font-weight:600}
+.run-state[data-state=waiting]::before{background:#dd9027}
+#chatTitle .run-state{margin-left:7px;padding:2px 9px;border-radius:12px;background:#f0f4f2}
+#chatTitle .run-state:is([data-state=running],[data-state=sending]){background:#dff6ee}
+#chatTitle .run-state[data-state=waiting]{background:#fff1d8}
+.activity-card:has([data-state=running]){border-color:#9bd7c8}
+.activity-card:has([data-state=waiting]){border-color:#e8c787}
+.rail-button[data-busy]{position:relative}
+.rail-button:is([data-busy=running],[data-busy=waiting])::after{content:"";position:absolute;right:8px;top:8px;width:6px;height:6px;border-radius:50%;background:#65eed3}
+.rail-button[data-busy=waiting]::after{background:#ffc571}
+@keyframes work-pulse{0%{box-shadow:0 0 0 0 #08a38360}80%,100%{box-shadow:0 0 0 5px #08a38300}}
+@media(prefers-reduced-motion:reduce){.run-state::before{animation:none!important}}
+
+/* Keep the history picker beside the conversation settings. */
+.history-picker{position:relative}
+#historyToggle{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#historyToggle[aria-expanded=true]{background:#eef8f4;border-color:#a8d8cb;color:#087663}
+#historyToggle[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.history-switch{position:absolute;top:calc(100% + 8px);right:0;z-index:15;padding:5px;width:224px;background:white;border:1px solid #dae7e2;border-radius:12px;box-shadow:0 8px 26px #163b3220}
+.history-switch button{display:flex;justify-content:space-between;align-items:center;border:0;border-radius:7px;padding:10px 11px;color:#425d57;background:transparent;font-size:13px;cursor:pointer;width:100%;white-space:nowrap}
+.history-switch button:hover{background:#f3f7f5}
+.history-switch button[aria-pressed=true]{background:#e7f7f0;color:#087663;font-weight:600}
+.history-switch button[aria-pressed=true]::after{content:"✓"}
+.history-switch button:focus-visible{outline:2px solid #138576}
+@media(max-width:1100px){#historyToggle span{display:none}#historyToggle{gap:3px;padding:8px}}
+.history-summary{border:1px solid #cfe5de;background:#f5faf8;border-radius:13px;padding:14px 18px;margin:20px 0;min-width:0;overflow-wrap:anywhere;color:#324c46;font-size:14px;line-height:1.7}
+.summary-meta{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;font-size:12px;color:#617972}
+.summary-meta strong{color:#087663;font-size:13px}
+@media(max-width:580px){.history-switch{right:-20px;max-width:calc(100vw - 48px)}.history-summary{padding:12px}}

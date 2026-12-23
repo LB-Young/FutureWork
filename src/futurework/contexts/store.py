@@ -180,6 +180,55 @@ class MemoryStore:
         base = re.sub(r"[^\w-]+", "-", topic, flags=re.UNICODE).strip("_-")[:self.settings["max_topic_slug_chars"]]
         return f"{base or 'topic'}-{hashlib.sha256(topic.encode()).hexdigest()[:8]}"
 
+    def history_view(self, scope: ScopeKey, messages: list[dict], view: str) -> list[dict]:
+        """Place summaries after the last visible source, including nested compactions."""
+        path = self.directory(scope) / "compactions.jsonl"
+        if view == "all" or not path.is_file():
+            return messages
+        # Tool turns and earlier summaries can be part of a later compressed prefix.
+        # Never use the event time to hide messages sent while the model was summarizing.
+        positions = {row["id"]: index for index, row in enumerate(messages, 1)}
+        stages = []
+        with path.open("rb") as source:
+            for line in source:
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "context_compaction":
+                    continue
+                if event.get("scope") != f"{scope.kind}:{scope.id}":
+                    continue
+                key = event.get("summary_message_id") or event.get("event_id")
+                if not isinstance(key, str) or key in positions or not isinstance(event.get("summary"), str):
+                    continue
+                ids = event.get("source_ids")
+                refs = ids if isinstance(ids, list) else []
+                boundary = max((positions.get(ref, 0) for ref in [
+                    event.get("source_start_message_id"), *refs, event.get("source_end_message_id")
+                ] if isinstance(ref, str)), default=0)
+                positions[key] = boundary
+                stages.append((boundary, {
+                    "id": key, "sender_kind": "compaction", "from": "summary",
+                    "stage": len(stages) + 1, "text": event["summary"],
+                    "created_at": event.get("created_at"), "actor_id": event.get("actor_id"),
+                    "source_start_message_id": event.get("source_start_message_id"),
+                    "source_end_message_id": event.get("source_end_message_id"),
+                }))
+        if not stages:
+            return messages
+        if view == "latest":
+            boundary, summary = stages[-1]
+            return [summary, *messages[boundary:]]
+        result = []
+        cursor = 0
+        for boundary, summary in sorted(stages, key=lambda pair: pair[0]):
+            result.extend(messages[cursor:boundary])
+            result.append(summary)
+            cursor = boundary
+        result.extend(messages[cursor:])
+        return result
+
     def record(self, scope: ScopeKey, category: str, payload: dict) -> None:
         """Append one complete scoped diagnostic event with a stable event ID."""
         if category not in {"model_calls", "external_calls", "tool_calls", "compactions"}:

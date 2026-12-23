@@ -47,7 +47,7 @@ def test_bootstrap_discovers_and_persists_local_models(tmp_path, monkeypatch):
         assert first["models"] == second["models"]
         assert second["model_labels"] == labels
         page = client.get("/").text
-        assert "app.js?v=20261223-approvals" in page
+        assert "app.js?v=20261223-history-menu" in page
         assert 'id="settingsButton"' in page
         assert 'id="settingsPage"' in page
         assert 'class="brand-mark" role="img" aria-label="FutureWork"' in page
