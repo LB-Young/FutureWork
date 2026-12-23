@@ -99,6 +99,8 @@ class Database:
                     payload TEXT NOT NULL, created_at TEXT NOT NULL
                 );
             """)
+            # Older databases require a non-null expiry column. Empty means no deadline.
+            connection.execute("UPDATE approvals SET expires_at='' WHERE status='pending' AND expires_at<>''")
             step_columns = {row["name"] for row in connection.execute("PRAGMA table_info(task_steps)")}
             if "agent_version" not in step_columns:
                 connection.execute("ALTER TABLE task_steps ADD COLUMN agent_version INTEGER NOT NULL DEFAULT 1")
@@ -198,8 +200,8 @@ class Database:
         message["from"] = ("me" if message["sender_kind"] == "user"
                            else "delegate" if message["sender_kind"] == "delegate" else "them")
         if message["approval_id"]:
-            approval = connection.execute("SELECT status, description, expires_at FROM approvals WHERE id=?", (message["approval_id"],)).fetchone()
-            message["approval"] = approval["status"] == "pending" and approval["expires_at"] > utc_now() if approval else False
+            approval = connection.execute("SELECT status, description FROM approvals WHERE id=?", (message["approval_id"],)).fetchone()
+            message["approval"] = approval["status"] == "pending" if approval else False
             message["approval_description"] = approval["description"] if approval else ""
         return message
 
@@ -213,8 +215,8 @@ class Database:
                     "SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1", (item["id"],)
                 ).fetchone()
                 pending = connection.execute(
-                    "SELECT COUNT(*) FROM approvals WHERE conversation_id=? AND status='pending' AND expires_at>?",
-                    (item["id"], utc_now()),
+                    "SELECT COUNT(*) FROM approvals WHERE conversation_id=? AND status='pending'",
+                    (item["id"],),
                 ).fetchone()[0]
                 mark = connection.execute("SELECT message_id FROM read_marks WHERE conversation_id=?", (item["id"],)).fetchone()
                 result.append({

@@ -2,7 +2,6 @@
 
 import json
 import re
-from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from futurework.algorithm import TaskPlanner
@@ -180,10 +179,9 @@ class AgentService:
         if high_risk:
             approval_id = str(uuid4())
             description = f"将 {existing['name']} 的权限更新为：{', '.join(tools) or '无工具'}；模型：{proposal['model']}；Skill：{extensions['skills']}；Workflow：{extensions['workflows']}；MCP：{extensions['mcp']}；关键操作审批：{'开启' if proposal['approval'] else '关闭'}"
-            expires_at = (datetime.now(timezone.utc) + timedelta(hours=self.config["limits"]["approval_ttl_hours"])).isoformat()
             with self.database.transaction() as connection:
                 connection.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
-                                   (approval_id, agent_id, agent_id, description, json.dumps(proposal, ensure_ascii=False), expires_at, utc_now()))
+                                   (approval_id, agent_id, agent_id, description, json.dumps(proposal, ensure_ascii=False), "", utc_now()))
                 self.message_service.insert(connection, agent_id, "system", "系统", description, approval_id=approval_id)
                 self.database.emit(connection, "approval.created", {"approval_id": approval_id, "conversation_id": agent_id})
             return {"status": "pending_approval", "approval_id": approval_id}
@@ -202,9 +200,9 @@ class AgentService:
                 "approval": definition.get("approval", True), "version": definition.get("version", 1)}
 
     def pending_approvals(self) -> list[dict]:
-        """Return unexpired approval records with parsed proposals."""
+        """Return pending approval records with parsed proposals."""
         with self.database.transaction() as connection:
-            rows = connection.execute("SELECT * FROM approvals WHERE status='pending' AND expires_at>? ORDER BY created_at DESC", (utc_now(),)).fetchall()
+            rows = connection.execute("SELECT * FROM approvals WHERE status='pending' ORDER BY created_at DESC").fetchall()
             return [dict(row) | {"proposal": json.loads(row["proposal"])} for row in rows]
 
     def decide_approval(self, approval_id: str, decision: str) -> dict:
@@ -215,7 +213,7 @@ class AgentService:
             row = connection.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
             if not row:
                 raise AgentServiceError(404, "approval not found")
-            if row["status"] != "pending" or row["expires_at"] <= utc_now():
+            if row["status"] != "pending":
                 raise AgentServiceError(409, "approval is no longer pending")
             proposal = json.loads(row["proposal"])
             is_tool_call = proposal.get("kind") in {"tool_call", "external_operation", "tool_budget"}

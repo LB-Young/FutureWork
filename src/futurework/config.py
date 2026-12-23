@@ -143,8 +143,10 @@ def load_config(home: Path) -> dict:
     if any(type(policy[key]) is not int or policy[key] < 1 for key in ("max_attempts", "max_input_chars", "max_output_chars")):
         raise ValueError("invalid tool execution integer limit")
     if any(type(policy[key]) not in (int, float) or policy[key] <= 0 for key in
-           ("base_backoff_seconds", "max_backoff_seconds", "call_timeout_seconds", "approval_wait_seconds", "approval_poll_seconds")):
+           ("base_backoff_seconds", "max_backoff_seconds", "call_timeout_seconds", "approval_poll_seconds")):
         raise ValueError("invalid tool execution duration")
+    if type(policy["input_correction_prompts"]) is not int or policy["input_correction_prompts"] < 0:
+        raise ValueError("invalid input correction prompt limit")
     if policy["max_backoff_seconds"] < policy["base_backoff_seconds"]:
         raise ValueError("tool execution max backoff must cover base backoff")
     for key in ("require_approval_for", "retry_read_tools"):

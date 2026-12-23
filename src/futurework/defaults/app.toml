@@ -27,7 +27,6 @@ max_agents = 30
 max_plan_steps = 6
 max_group_name_chars = 40
 max_group_members = 12
-approval_ttl_hours = 24
 
 [matching]
 minimum_proficiency = 0.70

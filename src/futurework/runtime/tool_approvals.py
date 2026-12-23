@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from futurework.abilities.tools.common import WRITE_FIELDS
@@ -35,18 +34,14 @@ class ToolApprovalStore:
         """Request more calls for this run without expiring while the user decides."""
         return self._insert(
             agent_id, scope, {"kind": "tool_budget", "run_id": run_id, "increment": increment, "used": used},
-            f"{name} 已用完本次任务的 {used} 次工具调用额度。是否增加 {increment} 次并继续？",
-            expires_at="9999-12-31T23:59:59+00:00")
+            f"{name} 已用完本次任务的 {used} 次工具调用额度。是否增加 {increment} 次并继续？")
 
-    def _insert(self, agent_id: str, scope: ScopeKey, proposal: dict, description: str,
-                expires_at: str | None = None) -> str:
+    def _insert(self, agent_id: str, scope: ScopeKey, proposal: dict, description: str) -> str:
         approval_id = str(uuid4())
-        expires_at = expires_at or (datetime.now(timezone.utc) + timedelta(
-            seconds=self.config["tool_execution"]["approval_wait_seconds"])).isoformat()
         with self.database.transaction() as connection:
             connection.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
                                (approval_id, scope.id, agent_id, description,
-                                json.dumps(proposal, ensure_ascii=False), expires_at, utc_now()))
+                                json.dumps(proposal, ensure_ascii=False), "", utc_now()))
             self.message_service.insert(connection, scope.id, "system", "系统", description, approval_id=approval_id)
             self.database.emit(connection, "approval.created", {"approval_id": approval_id, "conversation_id": scope.id})
         return approval_id
@@ -58,22 +53,16 @@ class ToolApprovalStore:
         description = f"{agent_id} 请求审批：{event['description']}"
         return self._insert(agent_id, scope, proposal, description)
 
-    async def wait(self, approval_id: str, *, indefinite: bool = False) -> bool:
-        """Poll one durable decision until approval, rejection or timeout."""
+    async def wait(self, approval_id: str) -> bool:
+        """Poll one durable decision until approval or rejection."""
         policy = self.config["tool_execution"]
-        deadline = asyncio.get_running_loop().time() + policy["approval_wait_seconds"]
         while True:
             with self.database.transaction() as connection:
                 row = connection.execute("SELECT status FROM approvals WHERE id=?", (approval_id,)).fetchone()
-            if row is None or row["status"] in {"rejected", "expired"}:
+            if row is None or row["status"] in {"rejected", "expired", "cancelled"}:
                 return False
             if row["status"] == "approved":
                 return True
-            if not indefinite and asyncio.get_running_loop().time() >= deadline:
-                with self.database.transaction() as connection:
-                    connection.execute("UPDATE approvals SET status='expired', decided_at=? WHERE id=? AND status='pending'",
-                                       (utc_now(), approval_id))
-                return False
             await asyncio.sleep(policy["approval_poll_seconds"])
 
     def still_granted(self, agent_id: str, tool_name: str) -> bool:
@@ -98,5 +87,5 @@ class ToolApprovalStore:
     def cancel(self, approval_id: str) -> None:
         """Close a pending approval when its tool execution is cancelled."""
         with self.database.transaction() as connection:
-            connection.execute("UPDATE approvals SET status='expired', decided_at=? WHERE id=? AND status IN ('pending','approved')",
+            connection.execute("UPDATE approvals SET status='cancelled', decided_at=? WHERE id=? AND status='pending'",
                                (utc_now(), approval_id))

@@ -115,7 +115,11 @@ class AgentRuntime:
                                 "type": "external_approval_request", "run_id": run_id,
                                 "task_id": task_id, "call_id": call_id, "approval_id": approval_id,
                                 "actor_id": run.agent_id, "event": event})
-                        permitted = await self.approval_store.wait(approval_id)
+                        try:
+                            permitted = await self.approval_store.wait(approval_id)
+                        except asyncio.CancelledError:
+                            self.approval_store.cancel(approval_id)
+                            raise
                         if trace:
                             self.memory_store.record(run.scope, "external_calls", {
                                 "type": "external_approval_decision", "run_id": run_id,
@@ -219,6 +223,11 @@ class AgentRuntime:
         workflows = self.config["agent_extensions"].get(run.agent_id, {}).get("workflows", [])
         if workflows and self.workflow_executor is not None:
             system += "\n已授权的 Workflow ID：" + "、".join(workflows) + "。需要运行时调用 workflow_run。"
+        system += ("\n工具参数校验失败时，依据具体错误和工具定义自行修正，在本轮继续执行；禁止原样重试。"
+                   "审批被拒绝时停止该操作，不得改写参数绕过拒绝。仅在缺少必要信息或需要用户决策时询问。")
+        if run.agent_id == ASSISTANT:
+            system += ("\n委派返回 completed 只表示收到回复。核对实际交付结果和失败原因，"
+                       "能自行处理的技术问题继续协调解决，不要求用户排查工具参数或选择内部修复路线。")
         messages = [{"role": "system", "content": system, "message_id": str(uuid4())}]
         messages.extend({"role": "user" if item["from"] in {"me", "delegate"} else "assistant",
                          "source_id": str(item.get("id", "")), "message_id": str(item.get("id") or uuid4()),
@@ -250,6 +259,8 @@ class AgentRuntime:
         increment = self.config["tool_runtime"]["additional_tool_calls"]
         used = 0
         budget_stop = ""
+        corrections = self.config["tool_execution"]["input_correction_prompts"]
+        correct_input = False
         while True:
             round_tools = [] if budget_stop else tools
             try:
@@ -337,6 +348,14 @@ class AgentRuntime:
                     raise UncertainOutcomeError("Agent failed after tool activity; automatic replay is unsafe") from error
                 raise
             if not result.tool_calls:
+                if correct_input and corrections and not budget_stop and used < budget:
+                    corrections -= 1
+                    correct_input = False
+                    messages[0] = {**messages[0], "message_id": str(uuid4()),
+                                   "content": messages[0]["content"] + (
+                                       "\n若上一轮参数校验未通过，工具尚未执行，请根据字段错误自行修正后继续。"
+                                       "不要原样重试。若确实缺少必要信息，明确说明具体缺口。")}
+                    continue
                 return AgentResponse(result.text, delegated_task_id)
             if not round_tools or len(result.tool_calls) > self.config["tool_runtime"]["max_calls_per_round"]:
                 raise RuntimeError("模型工具调用超出权限或限额")
@@ -352,7 +371,7 @@ class AgentRuntime:
                         approval_id = self.approval_store.request_budget(
                             run.agent_id, run.name, run.scope, run_id, used, increment)
                         try:
-                            if await self.approval_store.wait(approval_id, indefinite=True):
+                            if await self.approval_store.wait(approval_id):
                                 budget += increment
                             else:
                                 budget_stop = "工具额度未获追加。"
@@ -381,8 +400,14 @@ class AgentRuntime:
                             task_id = delegated_task_id = new_task_id
                     except (ValueError, TypeError):
                         pass
-                content = output.content if output.success else (
-                    f"[tool-error code={output.error_code} attempts={output.attempts}] {output.content}. "
-                    "Choose another safe approach or explain the failure to the user.")
+                correct_input = output.error_code == "invalid_input"
+                content = output.content
+                if not output.success:
+                    guidance = {
+                        "invalid_input": "未发起审批，未执行。请自行核对字段，修正后继续调用。",
+                        "duplicate_failure": "未执行。不要重复提交相同参数。若用户拒绝，停止该操作。",
+                        "approval_denied": "用户未授权，停止该操作，不得绕过审批。",
+                    }.get(output.error_code, "核实执行状态后选择安全方案，不要重复执行可能已生效的操作。")
+                    content = f"[tool-error code={output.error_code} attempts={output.attempts}] {content}. {guidance}"
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": content,
                                  "message_id": str(uuid4())})

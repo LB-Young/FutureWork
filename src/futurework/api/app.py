@@ -274,7 +274,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     @app.get("/api/v1/bootstrap")
     async def bootstrap():
         await local_models.refresh()
-        pending_approval_count = len(database.inbox(config, "approvals"))
+        pending_approval_count = len(agent_service.pending_approvals())
         return {
             "agents": [{**agent, "extensions": config["agent_extensions"].get(agent["id"], {}), "execution_kind": config["agent_execution"].get(agent["id"], {}).get("kind", "native")}
                        for agent in database.agents()], "assistant": agent_service.assistant(), "groups": database.groups(),

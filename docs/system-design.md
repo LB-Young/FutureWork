@@ -84,7 +84,7 @@ Task:        queued -> planning -> running -> waiting_approval -> running -> com
                                 \-> failed / cancelled
 TaskStep:    pending -> ready -> running -> waiting_approval -> completed
                                   \-> retrying -> running / failed / cancelled
-Approval:    pending -> approved / rejected / expired / cancelled
+Approval:    pending -> approved / rejected / cancelled
 Agent:       draft -> active -> paused -> archived
 ```
 
@@ -207,7 +207,7 @@ Idempotency-Key: 58ae7b5d-8976-49fb-a71f-e97f6828fcb4
 }
 ```
 
-审批请求在 UI 显示精确对象，例如「允许阿码在隔离环境运行这段脚本」，包含目标、参数摘要、可见影响、过期时间和拒绝选项。审批提交必须带 `expected_status: "pending"`；过期或被别人处理返回 409，并回传最新状态。
+审批请求在 UI 显示精确对象，例如「允许阿码在隔离环境运行这段脚本」，包含目标、参数摘要、可见影响和拒绝选项。所有审批均无截止时间，等待期间暂停相关操作，只有用户明确批准后才能执行。审批提交必须带 `expected_status: "pending"`；已取消或已处理返回 409，并回传最新状态。
 
 ### 5.3 事件协议
 

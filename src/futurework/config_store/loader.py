@@ -16,6 +16,81 @@ from futurework.kinds import ASSISTANT, CONTROLLED, EXECUTION_KINDS, FRIEND, NAT
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
+def validate_backend_profile(name: str, profile: dict, defaults: dict) -> None:
+    """Check a proposed profile using the same rules as startup."""
+    if not isinstance(profile, dict):
+        raise ValueError(f"Invalid Agent backend profile: {name}")
+    profile = {**defaults, **profile}
+    if "endpoint" in profile:
+        try:
+            if not isinstance(profile["endpoint"], str):
+                raise ValueError
+            endpoint = urlsplit(profile["endpoint"])
+            _ = endpoint.port
+        except ValueError:
+            raise ValueError(f"Invalid Agent backend endpoint or port: {name}") from None
+        if endpoint.scheme not in {"http", "https"} or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.fragment or endpoint.query:
+            raise ValueError(f"Invalid Agent backend endpoint: {name}")
+        if endpoint.scheme == "http" and endpoint.hostname not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError(f"HTTP Agent backend must use loopback: {name}")
+    if "health_path" in profile:
+        path = profile["health_path"]
+        if not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_-][A-Za-z0-9_./-]*", path) or ".." in path:
+            raise ValueError("health_path must be a local path such as /health")
+    if "arguments" in profile and (not isinstance(profile["arguments"], list)
+                                   or any(not isinstance(arg, str) for arg in profile["arguments"])):
+        raise ValueError(f"Agent backend arguments must be a string array: {name}")
+    if "health_arguments" in profile and (not isinstance(profile["health_arguments"], list)
+                                          or any(not isinstance(arg, str) for arg in profile["health_arguments"])):
+        raise ValueError(f"Agent backend health_arguments must be a string array: {name}")
+    if profile.get("response_format", "text") not in {"text", "json"}:
+        raise ValueError(f"Agent backend response_format is invalid: {name}")
+    if profile.get("response_source", "stdout") not in {"stdout", "file"}:
+        raise ValueError(f"Agent backend response_source is invalid: {name}")
+    for field in ("response_path", "response_item_path", "response_fallback_path", "failure_path"):
+        if field in profile and (not isinstance(profile[field], str)
+                                 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", profile[field])):
+            raise ValueError(f"Agent backend {field} is invalid: {name}")
+    if "failure_values" in profile and (not isinstance(profile["failure_values"], list)
+                                        or any(type(value) not in {str, bool, int} for value in profile["failure_values"])):
+        raise ValueError(f"Agent backend failure_values is invalid: {name}")
+    if "executable_dir_in_path" in profile and type(profile["executable_dir_in_path"]) is not bool:
+        raise ValueError(f"Agent backend executable_dir_in_path is invalid: {name}")
+    if "approval_protocol" in profile and profile["approval_protocol"] != "jsonl-v1":
+        raise ValueError(f"Agent backend approval_protocol is invalid: {name}")
+    if "environment" in profile and (not isinstance(profile["environment"], list)
+                                      or any(not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+                                             for key in profile["environment"])):
+        raise ValueError(f"Agent backend environment must list variable names: {name}")
+    if "auth_env" in profile and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", profile["auth_env"]):
+        raise ValueError(f"Agent backend auth_env is invalid: {name}")
+    for limit in ("timeout_seconds", "health_timeout_seconds", "max_output_bytes", "max_answer_chars", "max_input_chars", "history_messages"):
+        if limit in profile and (type(profile[limit]) is not int or profile[limit] <= 0):
+            raise ValueError(f"Invalid Agent backend {limit}: {name}")
+
+
+def validate_execution_profile(agent_id: str, kind: str, profile: dict) -> None:
+    """Check the selected execution mode before persisting a new friend."""
+    if kind == HTTP and not profile.get("endpoint"):
+        raise ValueError(f"HTTP Agent {agent_id} needs a fixed endpoint")
+    if kind in {PROCESS, CLI} and not profile.get("executable"):
+        raise ValueError(f"External Agent {agent_id} needs an executable")
+    if kind == CLI:
+        args = profile.get("arguments")
+        if not isinstance(args, list) or not args or not any("{prompt}" in arg or "{message}" in arg for arg in args):
+            raise ValueError(f"CLI Agent {agent_id} needs arguments containing {{prompt}} or {{message}}")
+        if any(re.search(r"\{[^{}]+\}", arg) and
+               any(field not in {"prompt", "message", "scope_id", "session_id", "workdir", "timeout_seconds", "output_file"}
+                   for field in re.findall(r"\{([^{}]+)\}", arg)) for arg in args):
+            raise ValueError(f"CLI Agent {agent_id} has an unsupported argument placeholder")
+        if profile.get("response_source") == "file" and not any("{output_file}" in arg for arg in args):
+            raise ValueError(f"CLI Agent {agent_id} must pass {{output_file}} to receive a file response")
+        if profile.get("response_item_path") and profile.get("response_format") != "json":
+            raise ValueError(f"CLI Agent {agent_id} response_item_path requires JSON")
+    if profile.get("approval_protocol") and kind != PROCESS:
+        raise ValueError(f"Agent {agent_id} approval_protocol requires process execution")
+
+
 def read_toml(path: Path) -> dict:
     """Parse one TOML document while retaining its path in validation errors."""
     try:
@@ -65,45 +140,7 @@ def load_user_config(home: Path) -> dict:
     if not isinstance(defaults, dict):
         raise ValueError("agent_backends.toml [defaults] must be a table")
     for name, profile in backends["profiles"].items():
-        if not isinstance(profile, dict):
-            raise ValueError(f"Invalid Agent backend profile: {name}")
-        profile = {**defaults, **profile}
-        if "endpoint" in profile:
-            endpoint = urlsplit(profile["endpoint"])
-            if endpoint.scheme not in {"http", "https"} or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.fragment or endpoint.query:
-                raise ValueError(f"Invalid Agent backend endpoint: {name}")
-            if endpoint.scheme == "http" and endpoint.hostname not in {"127.0.0.1", "localhost", "::1"}:
-                raise ValueError(f"HTTP Agent backend must use loopback: {name}")
-        if "arguments" in profile and (not isinstance(profile["arguments"], list)
-                                       or any(not isinstance(arg, str) for arg in profile["arguments"])):
-            raise ValueError(f"Agent backend arguments must be a string array: {name}")
-        if "health_arguments" in profile and (not isinstance(profile["health_arguments"], list)
-                                              or any(not isinstance(arg, str) for arg in profile["health_arguments"])):
-            raise ValueError(f"Agent backend health_arguments must be a string array: {name}")
-        if profile.get("response_format", "text") not in {"text", "json"}:
-            raise ValueError(f"Agent backend response_format is invalid: {name}")
-        if profile.get("response_source", "stdout") not in {"stdout", "file"}:
-            raise ValueError(f"Agent backend response_source is invalid: {name}")
-        for field in ("response_path", "response_item_path", "response_fallback_path", "failure_path"):
-            if field in profile and (not isinstance(profile[field], str)
-                                     or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", profile[field])):
-                raise ValueError(f"Agent backend {field} is invalid: {name}")
-        if "failure_values" in profile and (not isinstance(profile["failure_values"], list)
-                                            or any(type(value) not in {str, bool, int} for value in profile["failure_values"])):
-            raise ValueError(f"Agent backend failure_values is invalid: {name}")
-        if "executable_dir_in_path" in profile and type(profile["executable_dir_in_path"]) is not bool:
-            raise ValueError(f"Agent backend executable_dir_in_path is invalid: {name}")
-        if "approval_protocol" in profile and profile["approval_protocol"] != "jsonl-v1":
-            raise ValueError(f"Agent backend approval_protocol is invalid: {name}")
-        if "environment" in profile and (not isinstance(profile["environment"], list)
-                                          or any(not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
-                                                 for key in profile["environment"])):
-            raise ValueError(f"Agent backend environment must list variable names: {name}")
-        if "auth_env" in profile and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", profile["auth_env"]):
-            raise ValueError(f"Agent backend auth_env is invalid: {name}")
-        for limit in ("timeout_seconds", "health_timeout_seconds", "max_output_bytes", "max_answer_chars", "max_input_chars", "history_messages"):
-            if limit in profile and (type(profile[limit]) is not int or profile[limit] <= 0):
-                raise ValueError(f"Invalid Agent backend {limit}: {name}")
+        validate_backend_profile(name, profile, defaults)
     settings = {name: read_toml(home / f"{name}.toml") for name in (
         "tools", "matching", "planner", "runtime", "context", "extensions"
     )}
@@ -164,24 +201,7 @@ def load_user_config(home: Path) -> dict:
             profile = backends["profiles"].get(execution.get("profile"))
             if not profile:
                 raise ValueError(f"Unknown execution profile for agent {agent_id}")
-            if kind == HTTP and not profile.get("endpoint"):
-                raise ValueError(f"HTTP Agent {agent_id} needs a fixed endpoint")
-            if kind in {PROCESS, CLI} and not profile.get("executable"):
-                raise ValueError(f"External Agent {agent_id} needs an executable")
-            if kind == CLI:
-                args = profile.get("arguments")
-                if not isinstance(args, list) or not args or not any("{prompt}" in arg or "{message}" in arg for arg in args):
-                    raise ValueError(f"CLI Agent {agent_id} needs arguments containing {{prompt}} or {{message}}")
-                if any(re.search(r"\{[^{}]+\}", arg) and
-                       any(field not in {"prompt", "message", "scope_id", "session_id", "workdir", "timeout_seconds", "output_file"}
-                           for field in re.findall(r"\{([^{}]+)\}", arg)) for arg in args):
-                    raise ValueError(f"CLI Agent {agent_id} has an unsupported argument placeholder")
-                if profile.get("response_source") == "file" and not any("{output_file}" in arg for arg in args):
-                    raise ValueError(f"CLI Agent {agent_id} must pass {{output_file}} to receive a file response")
-                if profile.get("response_item_path") and profile.get("response_format") != "json":
-                    raise ValueError(f"CLI Agent {agent_id} response_item_path requires JSON")
-            if profile.get("approval_protocol") and kind != PROCESS:
-                raise ValueError(f"Agent {agent_id} approval_protocol requires process execution")
+            validate_execution_profile(agent_id, kind, profile)
         extensions = agent.get("extensions", {})
         if not isinstance(extensions, dict):
             raise ValueError(f"Invalid extensions for Agent {agent_id}")

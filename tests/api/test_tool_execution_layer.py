@@ -324,7 +324,7 @@ def test_api_waits_for_exact_tool_approval_before_writing(tmp_path, monkeypatch)
     monkeypatch.setattr("futurework.integrations.model_gateway.gateway.ModelGateway.generate", generate)
     app = create_app(home)
     app.state.config["tool_execution"]["approval_poll_seconds"] = 0.01
-    app.state.config["tool_execution"]["approval_wait_seconds"] = 2.0
+    app.state.config["tool_execution"]["approval_wait_seconds"] = 0.001  # Legacy setting must be ignored.
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -337,7 +337,10 @@ def test_api_waits_for_exact_tool_approval_before_writing(tmp_path, monkeypatch)
                 if approvals:
                     break
                 await asyncio.sleep(0.01)
-            assert approvals and not (home / "approved.txt").exists()
+            await asyncio.sleep(0.05)
+            assert not pending_send.done()
+            assert (await client.get("/api/v1/approvals")).json() == approvals
+            assert approvals and not approvals[0]["expires_at"] and not (home / "approved.txt").exists()
             assert approvals[0]["proposal"]["arguments"]["file_path"] == str(home / "approved.txt")
             approval_id = approvals[0]["id"]
             assert (await client.post(f"/api/v1/approvals/{approval_id}/decision",

@@ -1,6 +1,7 @@
 {
   "apiBase": "/api/v1",
   "eventReconnectMs": 2500,
+  "approvalPollMs": 5000,
   "eventRefreshMs": 150,
   "toastDurationMs": 3000
 }

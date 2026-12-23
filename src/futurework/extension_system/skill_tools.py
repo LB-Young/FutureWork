@@ -46,7 +46,7 @@ def discover_skill_tools() -> dict[str, dict]:
 SKILL_TOOLS = discover_skill_tools()
 
 
-async def invoke_skill_tool(name: str, args: dict, config: dict) -> str:
+def _load_script(name: str):
     """Load only the selected Skill's script and call its declared entry point."""
     tool = SKILL_TOOLS[name]
     spec = importlib.util.spec_from_file_location(f"futurework_skill_{name}", str(tool["path"]))
@@ -54,5 +54,16 @@ async def invoke_skill_tool(name: str, args: dict, config: dict) -> str:
         raise ValueError(f"cannot load Skill tool: {name}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    result = getattr(module, tool["function"])(args, config)
+    return module
+
+
+def validate_skill_tool(name: str, args: dict, config: dict) -> None:
+    """Run an optional read-only validator from the bundled Skill before review."""
+    if validator := SKILL_TOOLS.get(name, {}).get("validator"):
+        getattr(_load_script(name), validator)(args, config)
+
+
+async def invoke_skill_tool(name: str, args: dict, config: dict) -> str:
+    """Execute the declared Skill handler only after authorization."""
+    result = getattr(_load_script(name), SKILL_TOOLS[name]["function"])(args, config)
     return await result if inspect.isawaitable(result) else result

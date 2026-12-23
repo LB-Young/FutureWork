@@ -34,7 +34,10 @@ class HttpBackend:
 
     async def health(self) -> dict:
         async with httpx.AsyncClient(timeout=self.profile.get("health_timeout_seconds", 10)) as client:
-            response = await client.get(self.endpoint.rstrip("/") + "/health", headers=self._headers())
+            url = self.endpoint.rstrip("/") + "/health"
+            if path := self.profile.get("health_path"):
+                url = httpx.URL(self.endpoint).copy_with(path=path)
+            response = await client.get(url, headers=self._headers())
             return {"ok": response.is_success, "status": response.status_code}
 
     async def run(self, request: AgentRequest) -> str:

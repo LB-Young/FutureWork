@@ -10,13 +10,16 @@ name = "register_external_agent"
 description = "Create one external Agent friend and backend profile from reviewed CLI/process/HTTP configuration; requires approval and restart."
 script = "register.py"
 function = "run"
+validator = "validate"
 required = ["friend", "backend"]
 approval_required = true
 output_format = "json"
 required_output = ["id", "name", "profile", "friend_path", "backend_path", "restart_required"]
 
 [tools.properties.friend]
+description = "Exactly id, name, role and capabilities (object mapping capability names to scores in (0,1])."
 type = "object"
 
 [tools.properties.backend]
+description = "Provide id and kind. For http supply endpoint (URL only), optionally health_path (e.g. /health for a root health route), auth_env, timeout_seconds, health_timeout_seconds. POST and futurework-agent-v1 are automatic. Omit method, protocol, agent_id and health_endpoint. For cli/process supply executable and arguments."
 type = "object"

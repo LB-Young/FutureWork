@@ -4,6 +4,44 @@ let bootstrap;
 let agents = [];
 let groups = [];
 let activity = [];
+let pendingApprovals = [];
+let approvalRefreshId = 0;
+
+async function refreshApprovals() {
+  const id = ++approvalRefreshId;
+  try {
+    const items = await api('/approvals', { cache: 'no-store' });
+    if (id !== approvalRefreshId) return;
+    const hasNew = items.some((item) => !pendingApprovals.some((old) => old.id === item.id));
+    const changed = JSON.stringify(items) !== JSON.stringify(pendingApprovals);
+    pendingApprovals = items;
+    if (hasNew && !approvalOnly) showToast('有新审批请求，请查看「待我审批」');
+    if (approvalOnly && (changed || !$('#activityList').querySelector('[data-review]'))) renderActivity();
+    updateApprovalBadge();
+  } catch (error) {
+    if (id === approvalRefreshId && approvalOnly) {
+      $('#activityList').innerHTML = '<div class="empty-state">审批列表加载失败，正在重试…</div>';
+    }
+  }
+}
+
+function updateApprovalBadge() {
+  const badge = $('#approvalFilter .approval-badge');
+  badge.classList.toggle('pending', pendingApprovals.length > 0);
+  badge.textContent = pendingApprovals.length;
+}
+
+function renderApproval(item) {
+  const source = itemById(item.conversation_id)?.name ||
+    (item.conversation_id === 'assistant' ? bootstrap?.ui.assistant_name : item.conversation_id);
+  return `<article class="activity-card review-card" data-review="${escapeHtml(item.id)}">
+    <div class="card-top"><strong>${escapeHtml(source)}</strong><span class="card-time">等待审批</span></div>
+    <div class="review-description">${escapeHtml(item.description)}</div>
+    <div class="review-actions"><button class="primary-button" data-decision="approve">批准</button>
+    <button class="quiet-button" data-decision="reject">拒绝</button>
+    <button class="quiet-button" data-activity="${escapeHtml(item.conversation_id)}">查看对话</button></div>
+  </article>`;
+}
 let messages = [];
 const pendingMessages = new Map();
 const drafts = new Map();
@@ -53,7 +91,7 @@ function formatTime(value) {
 }
 
 async function refresh({ includeMessages = true } = {}) {
-  const view = approvalOnly ? 'approvals' : expanded ? 'all' : 'recent';
+  const view = expanded ? 'all' : 'recent';
   const requestedConversation = selected;
   const requests = [api('/bootstrap'), api(`/inbox?view=${view}`)];
   if (includeMessages) requests.push(api(`/conversations/${encodeURIComponent(selected)}/messages`));
@@ -130,19 +168,24 @@ function renderChat() {
 }
 
 function renderActivity() {
-  $('#activityTitle').innerHTML = `${approvalOnly ? '待我审批' : '最近动态'} <span class="activity-count" id="activityCount">${String(activity.length).padStart(2, '0')}</span>`;
+  $('#activityTitle').innerHTML = `${approvalOnly ? '待我审批' : '最近动态'} <span class="activity-count" id="activityCount">${String(approvalOnly ? pendingApprovals.length : activity.length).padStart(2, '0')}</span>`;
   $('#activityUpdated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  $('#activityList').innerHTML = activity.length ? activity.map((entry) => {
+  if (approvalOnly) {
+    $('#activityList').innerHTML = pendingApprovals.map(renderApproval).join('') ||
+      '<div class="empty-state">没有待审批事项</div>';
+    document.querySelectorAll('[data-review] [data-decision]').forEach((button) => {
+      button.onclick = () => decideApproval(button.closest('[data-review]').dataset.review, button.dataset.decision);
+    });
+  } else $('#activityList').innerHTML = activity.length ? activity.map((entry) => {
     const item = itemById(entry.id);
     if (!item) return '';
     return `<button class="activity-card" data-activity="${entry.id}"><div class="card-top">${avatar(item)}<span class="card-title"><strong>${escapeHtml(item.name)}${entry.unread ? '<span class="unread-dot"></span>' : ''}</strong><small>${entry.kind === 'group' ? '协作群聊' : escapeHtml(item.role)}</small></span><span class="card-time">${formatTime(entry.time)}</span></div><p>${escapeHtml(window.FutureWorkMessages.preview(entry.text))}</p><div class="card-footer"><span>${entry.kind === 'group' ? escapeHtml(item.role) : 'Agent 好友'}</span><span class="${entry.approval_count ? 'approval-status' : 'status'}">${entry.approval_count ? '● ' : ''}${escapeHtml(entry.status)}</span></div></button>`;
-  }).join('') : `<div class="empty-state">${approvalOnly ? '没有待审批事项 ✦' : '暂无对话'}</div>`;
+  }).join('') : `<div class="empty-state">暂无对话</div>`;
   document.querySelectorAll('[data-activity]').forEach((button) => button.addEventListener('click', () => selectConversation(button.dataset.activity)));
   $('#allFilter').classList.toggle('active', !approvalOnly);
   $('#approvalFilter').classList.toggle('active', approvalOnly);
   $('#workspace').classList.toggle('approvals', approvalOnly);
-  $('#approvalFilter .approval-badge').classList.toggle('pending', bootstrap.pending_approval_count > 0);
-  $('#approvalFilter .approval-badge').textContent = bootstrap.pending_approval_count;
+  updateApprovalBadge();
 }
 
 async function selectConversation(id) {
@@ -579,7 +622,7 @@ async function createGroup() {
 async function decideApproval(approvalId, decision) {
   try {
     await api(`/approvals/${approvalId}/decision`, { method: 'POST', body: JSON.stringify({ decision }) });
-    await refresh();
+    await Promise.all([refreshApprovals(), refresh()]);
     showToast(decision === 'approve' ? '审批已通过' : '审批已拒绝');
   } catch (error) { showToast(error.message); await refresh(); }
 }
@@ -613,6 +656,7 @@ function connectEvents() {
   eventSource?.close();
   eventSource = new EventSource(`${clientConfig.apiBase}/events?after=${lastSequence}`);
   const onEvent = (event) => {
+    if (event.type.startsWith('approval.')) void refreshApprovals();
     lastSequence = Math.max(lastSequence, Number(event.lastEventId) || 0);
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => refresh().catch((error) => showToast(error.message)), clientConfig.eventRefreshMs);
@@ -693,7 +737,8 @@ $('#mobileActivityButton').addEventListener('click', () => $('#expandButton').cl
 $('#allFilter').addEventListener('click', async () => { approvalOnly = false; try { await refresh({ includeMessages: false }); } catch (error) { showToast(error.message); } });
 $('#approvalFilter').addEventListener('click', async () => {
   approvalOnly = true;
-  try { await refresh({ includeMessages: false }); } catch (error) { showToast(error.message); }
+  renderActivity();
+  await refreshApprovals();
 });
 $('#agentSettings').addEventListener('click', openSettings);
 $('#settingsButton').addEventListener('click', openSettingsPage);
@@ -744,6 +789,11 @@ $('#chatMore').addEventListener('click', () => showToast(`当前模型模式：$
   try {
     clientConfig = await (await fetch('/config.json')).json();
     await refresh();
+    await refreshApprovals();
+    setInterval(refreshApprovals, clientConfig.approvalPollMs);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) void refreshApprovals();
+    });
     connectEvents();
   } catch (error) { $('#chatBody').innerHTML = `<div class="empty-state">无法连接后端：${escapeHtml(error.message)}</div>`; }
 })();

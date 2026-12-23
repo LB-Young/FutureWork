@@ -6,6 +6,7 @@ import asyncio
 import errno
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass
 from time import perf_counter
 from typing import Any
@@ -16,7 +17,7 @@ from futurework.abilities.tools.common import READ_TOOLS, WRITE_FIELDS, local_pa
 from futurework.contexts.store import MemoryStore
 from futurework.contexts.types import ScopeKey
 from futurework.runtime.tool_dispatch import REPLAY_SAFE_TOOLS, SCHEMAS, ToolRegistry, ToolResult
-from futurework.extension_system.skill_tools import SKILL_TOOLS
+from futurework.extension_system.skill_tools import SKILL_TOOLS, validate_skill_tool
 
 
 JSON_OUTPUTS = {"delegate_task": dict, "manage_running_tasks": dict, "manage_friend": dict, "manage_team": dict, "find_friends_and_teams": dict,
@@ -49,6 +50,18 @@ class ToolCall:
     arguments: dict[str, Any]
 
 
+def _error_detail(error: Exception) -> str:
+    """Expose actionable validation diagnostics without dumping arbitrary service responses."""
+    label = type(error).__name__
+    if not isinstance(error, (ValueError, FileExistsError, FileNotFoundError, PermissionError,
+                              IsADirectoryError, NotADirectoryError, OutputValidationError)):
+        return label
+    text = re.sub(r"(?i)\b(?:https?://|sk-)[^\s]+", "[redacted]", str(error))
+    text = re.sub(r"(?i)\b[\w-]*(?:token|password|secret|api[_-]?key|authorization|cookie|bearer)\b.*",
+                  "[redacted]", text)
+    return f"{label}: {' '.join(text.split())[:512]}"
+
+
 class ToolExecutionLayer:
     """Own all model-originated tool execution decisions for one Agent run."""
 
@@ -62,6 +75,7 @@ class ToolExecutionLayer:
         self.require_approval = require_approval
         self.policy = config["tool_execution"]
         self.run_id = run_id
+        self.failed_calls: dict[str, str] = {}
 
     def _validate_input(self, call: ToolCall) -> None:
         """Validate the exact schema advertised to the model before any side effect."""
@@ -182,8 +196,17 @@ class ToolExecutionLayer:
         approval_id = ""
         target = None
         arguments = call.arguments
+        fingerprint = hashlib.sha256(json.dumps(
+            [call.agent_id, call.scope.kind, call.scope.id, call.name, arguments],
+            sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
+        if fingerprint in self.failed_calls:
+            result = ToolResult("Identical failed call blocked. Change the arguments or approach. "
+                                + self.failed_calls[fingerprint], False, "duplicate_failure")
+            self._audit(call, "deny", result, int((perf_counter() - started) * 1000))
+            return result
         try:
             self._validate_input(call)
+            validate_skill_tool(call.name, arguments, self.config)
             if call.name in WRITE_FIELDS:
                 field = WRITE_FIELDS[call.name]
                 name = arguments.get(field) or ("web-page.md" if field == "output_path" else "")
@@ -193,7 +216,10 @@ class ToolExecutionLayer:
                 arguments = {**arguments, field: str(target)}
                 external_write = not writable(self.config, target)
         except (ValueError, TypeError, OSError, RuntimeError, KeyError) as error:
-            result = ToolResult(f"tool call denied: {type(error).__name__}", False, "invalid_input" if not isinstance(error, PermissionError) else "denied")
+            result = ToolResult(f"tool call denied before approval: {_error_detail(error)}", False,
+                                "denied" if isinstance(error, PermissionError) else "invalid_input")
+            if result.error_code == "invalid_input":
+                self.failed_calls[fingerprint] = result.content
             self._audit(call, "deny", result, int((perf_counter() - started) * 1000), error=error)
             return result
         requires_review = ((self.require_approval or call.name in {"manage_friend", "manage_team", "provision_ability", "workflow_run"}
@@ -220,7 +246,8 @@ class ToolExecutionLayer:
                             int((perf_counter() - started) * 1000))
                 raise
             if not approved:
-                result = ToolResult("tool call approval rejected or expired", False, "approval_denied", approval_id=approval_id)
+                result = ToolResult("tool call approval denied", False, "approval_denied", approval_id=approval_id)
+                self.failed_calls[fingerprint] = result.content
                 self._audit(call, "deny", result, int((perf_counter() - started) * 1000))
                 return result
             if not self.approval_store.still_granted(call.agent_id, call.name):
@@ -242,6 +269,8 @@ class ToolExecutionLayer:
                 result = self._validate_output(call, output)
                 result = ToolResult(result.content, result.success, result.error_code,
                                     attempts, approval_id)
+                if approval_id and not result.success:
+                    self.failed_calls[fingerprint] = result.content[:512]
                 attempts_detail.append({"attempt": attempts, "outcome": "success" if result.success else "handler_failure",
                                         "retry": False, "raw_output": asdict(output),
                                         "returned_output": result.content})
@@ -261,9 +290,9 @@ class ToolExecutionLayer:
                                         "error_status": getattr(provider_response, "status_code", None),
                                         "error_response": getattr(provider_response, "text", None)})
                 if not retry:
-                    detail = f"tool failed: {type(error).__name__}"
-                    if call.name in READ_TOOLS or target is not None:
-                        detail += f": {error}"
+                    detail = f"tool failed: {_error_detail(error)}"
+                    if approval_id or isinstance(error, (ValueError, FileExistsError)):
+                        self.failed_calls[fingerprint] = detail
                     result = ToolResult(detail, False,
                                         "transient_exhausted" if self._retryable(call, error) else
                                         "invalid_output" if isinstance(error, OutputValidationError) else "execution_error",

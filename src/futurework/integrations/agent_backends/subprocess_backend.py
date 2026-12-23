@@ -90,8 +90,8 @@ class SubprocessBackend:
                                   "message": request.prompt, "history": history}, ensure_ascii=False).encode() + b"\n"
             try:
                 if self.kind == PROCESS and self.profile.get("approval_protocol") == "jsonl-v1":
-                    stdout, stderr = await asyncio.wait_for(
-                        self._exchange_process(process, payload, approval), timeout)
+                    async with asyncio.timeout(timeout) as timer:
+                        stdout, stderr = await self._exchange_process(process, payload, approval, timer)
                 else:
                     stdout, stderr = await asyncio.wait_for(
                         process.communicate(payload if self.kind == PROCESS else None), timeout)
@@ -182,7 +182,7 @@ class SubprocessBackend:
         return argument
 
     async def _exchange_process(self, process, payload: bytes,
-                                approval: Callable[[dict], Awaitable[bool]] | None) -> tuple[bytes, bytes]:
+                                approval: Callable[[dict], Awaitable[bool]] | None, timer: asyncio.Timeout) -> tuple[bytes, bytes]:
         """Exchange JSONL approval requests with a cooperative external Agent."""
         process.stdin.write(payload)
         await process.stdin.drain()
@@ -198,7 +198,14 @@ class SubprocessBackend:
                 continue
             if not isinstance(event.get("id"), str) or not isinstance(event.get("description"), str):
                 raise AgentBackendError("external Agent approval request is incomplete", {"event": event})
-            permitted = await approval(event) if approval is not None else False
+            permitted = False
+            if approval is not None:
+                # Charge only active process time, even across multiple approvals.
+                loop = asyncio.get_running_loop()
+                remaining = timer.when() - loop.time()
+                timer.reschedule(None)
+                permitted = await approval(event)
+                timer.reschedule(loop.time() + remaining)
             process.stdin.write((json.dumps({"type": "approval_decision", "id": event["id"],
                                              "decision": "approve" if permitted else "reject"}) + "\n").encode())
             await process.stdin.drain()

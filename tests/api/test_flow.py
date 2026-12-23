@@ -218,6 +218,11 @@ def test_approval_updates_agent_toml(tmp_path):
     pending = client.patch("/api/v1/agents/code", json=proposal)
     assert pending.status_code == 200
     assert pending.json()["status"] == "pending_approval"
+    with client.app.state.database.transaction() as connection:
+        connection.execute("UPDATE approvals SET expires_at='2000-01-01' WHERE id=?", (pending.json()["approval_id"],))
+    client = TestClient(create_app(home))
+    review = client.get("/api/v1/approvals").json()[0]
+    assert review["id"] == pending.json()["approval_id"] and not review["expires_at"]
     decision = client.post(f"/api/v1/approvals/{pending.json()['approval_id']}/decision", json={"decision": "approve"})
     assert decision.status_code == 200
     with (home / "abilities" / "friends" / "code.toml").open("rb") as source:
@@ -337,8 +342,7 @@ def test_repeated_delegation_creates_one_task_and_finishes_with_report(tmp_path,
     approvals = app.state.task_runtime.agent.approval_store
     asked = []
 
-    async def decide(approval_id, *, indefinite):
-        assert indefinite
+    async def decide(approval_id):
         with app.state.database.transaction() as connection:
             proposal = json.loads(connection.execute(
                 "SELECT proposal FROM approvals WHERE id=?", (approval_id,)).fetchone()[0])
@@ -356,3 +360,50 @@ def test_repeated_delegation_creates_one_task_and_finishes_with_report(tmp_path,
     assert messages[-1]["text"] == "文档已读，接入尚未完成。"
     assert asked == [1, 2, 3]
     assert client.get(f"/api/v1/tasks/{response.json()['task_id']}").json()["status"] == "completed"
+
+
+def test_delegated_registration_corrects_invalid_fields_before_one_review(tmp_path, monkeypatch):
+    """Replay a failed HTTP registration with a simulated model and isolated approval."""
+    home = sample_home(tmp_path / "home")
+    app = create_app(home)
+    rounds = []
+    reviewed = []
+    endpoint = "http://127.0.0.1:8765/api/v1/futurework/agent"
+    friend = {"id": "papers_studio", "name": "论文助手", "role": "讨论论文",
+              "capabilities": {"paper.digest": 0.95, "paper.discussion": 0.95}}
+    backend = {"id": "papers_studio_http", "kind": "http", "endpoint": endpoint,
+               "timeout_seconds": 180, "health_timeout_seconds": 5}
+
+    async def generate(self, request):
+        last = request.messages[-1]
+        if "你的名字是小未" in request.messages[0]["content"]:
+            if last["role"] == "tool":
+                return ModelResult("配置已写入，重启后验证。")
+            return ModelResult(tool_calls=[ToolCall("assignment", "delegate_task", {
+                "request": "注册 PapersStudio", "target_kind": "agent", "target_id": "agent_connector"})])
+        rounds.append(last["content"])
+        if len(rounds) == 2:
+            return ModelResult("注册失败，请用户自行排查。")
+        if len(rounds) >= 4:
+            return ModelResult("注册完成。")
+        params = {**backend, "method": "POST", "protocol": "futurework-agent-v1"} if len(rounds) == 1 else {
+            **backend, "health_path": "/health"}
+        return ModelResult(tool_calls=[ToolCall(str(uuid4()), "register_external_agent",
+                                               {"friend": friend, "backend": params})])
+
+    async def approve(approval_id):
+        service = app.state.task_runtime.agent.agent_service
+        reviewed.extend(service.pending_approvals())
+        service.decide_approval(approval_id, "approve")
+        return True
+
+    monkeypatch.setattr(ModelGateway, "generate", generate)
+    monkeypatch.setattr(app.state.task_runtime.agent.approval_store, "wait", approve)
+    assert send(TestClient(app), "assistant", "重新注册 PapersStudio").status_code == 202
+    assert "invalid_input" in rounds[1] and "method, protocol" in rounds[1]
+    assert len(reviewed) == 1 and reviewed[0]["proposal"]["arguments"]["backend"] == {
+        **backend, "health_path": "/health"}
+    assert (home / "abilities/friends/papers_studio.toml").exists()
+    with (home / "agent_backends.toml").open("rb") as source:
+        profile = tomllib.load(source)["profiles"]["papers_studio_http"]
+    assert profile["endpoint"] == endpoint and profile["health_path"] == "/health"

@@ -268,9 +268,10 @@ def test_process_approval_protocol_round_trip(tmp_path):
         encoding="utf-8")
     backend = SubprocessBackend("process", {"executable": sys.executable,
                                 "arguments": [str(script)], "workdir": str(tmp_path),
-                                "approval_protocol": "jsonl-v1", "timeout_seconds": 5})
+                                "approval_protocol": "jsonl-v1", "timeout_seconds": 1})
     request = AgentRequest("custom", "伙伴", "执行", "agent", "custom", "任务", ())
     async def approve(event):
+        await asyncio.sleep(1.1)  # Waiting for the user must not consume process time.
         assert event["id"] == "op-1"
         return True
     assert asyncio.run(backend.run_detailed(request, approval=approve)).text == "任务:approve"

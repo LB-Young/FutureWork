@@ -79,3 +79,42 @@ def test_connector_registration_requires_review_even_if_friend_disables_optional
                                                 "register_external_agent", _candidate())))
     assert result.error_code == "approval_unavailable"
     assert not (home / "abilities/friends/sample_external.toml").exists()
+
+
+def test_invalid_registration_cannot_repeat_or_leak_secret(tmp_path):
+    home = ensure_home(tmp_path / "home")
+    config = load_config(home)
+    scope = ScopeKey("agent", "agent_connector")
+    name = "register_external_agent"
+    registry = ToolRegistry(scope.id, [name], config, scope=scope)
+    layer = ToolExecutionLayer(registry, config, MemoryStore(home))
+    args = _candidate()
+    args["backend"].update(method="POST", token="credential-value")
+    first = asyncio.run(layer.execute(ToolCall("one", scope.id, scope, name, args)))
+    repeated = asyncio.run(layer.execute(ToolCall("two", scope.id, scope, name, dict(reversed(args.items())))))
+    assert first.error_code == "invalid_input" and "method" in first.content
+    assert repeated.error_code == "duplicate_failure"
+    assert "credential-value" not in first.content + repeated.content
+    args["backend"] = {"id": "example", "kind": "http", "endpoint": "POST http://localhost:8765/agent"}
+    assert asyncio.run(layer.execute(ToolCall("three", scope.id, scope, name, args))).error_code == "invalid_input"
+    args["backend"].update(endpoint="http://localhost:8765/agent", health_path="//remote.example/health")
+    assert asyncio.run(layer.execute(ToolCall("four", scope.id, scope, name, args))).error_code == "invalid_input"
+
+
+def test_http_health_path_does_not_change_operation_endpoint(monkeypatch):
+    import httpx
+    from futurework.integrations.agent_backends.http_backend import HttpBackend
+
+    urls = []
+
+    async def get(self, url, **kwargs):
+        urls.append(str(url))
+        return httpx.Response(200)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    endpoint = "http://127.0.0.1:8765/api/v1/futurework/agent"
+    for overrides in ({}, {"health_path": "/health"}):
+        backend = HttpBackend({"endpoint": endpoint, **overrides})
+        assert asyncio.run(backend.health())["ok"]
+        assert backend.endpoint == endpoint
+    assert urls == [endpoint + "/health", "http://127.0.0.1:8765/health"]

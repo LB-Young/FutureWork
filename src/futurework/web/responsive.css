@@ -120,3 +120,8 @@
   .workspace.expanded{height:100dvh;flex-direction:column;overflow:auto}
   .workspace.expanded .chat-pane,.workspace.expanded .activity-pane{width:100%;flex:1 0 50%;min-height:260px}
 }
+
+.review-card .card-top{justify-content:space-between;flex-wrap:wrap}
+.review-description{margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;font-size:13px;line-height:1.6}
+.review-actions{display:flex;flex-wrap:wrap;gap:8px}
+.review-actions button{padding:8px 12px}

@@ -12,13 +12,14 @@ import tomlkit
 
 from futurework.abilities.tools.management import atomic_text
 from futurework.config import load_config
+from futurework.config_store.loader import validate_backend_profile, validate_execution_profile
 from futurework.environment import ensure_environment_file
 
 
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 PROFILE_FIELDS = {
-    "executable", "arguments", "health_arguments", "workdir", "endpoint", "auth_env",
+    "executable", "arguments", "health_arguments", "workdir", "endpoint", "health_path", "auth_env",
     "response_source", "response_format", "response_path", "response_item_path",
     "response_fallback_path", "failure_path", "failure_values", "environment",
     "timeout_seconds", "health_timeout_seconds", "history_messages", "max_input_chars",
@@ -39,8 +40,12 @@ def _validate(friend: dict, backend: dict, config: dict) -> tuple[str, str, str]
         raise ValueError("friend and backend must be objects")
     if set(friend) != {"id", "name", "role", "capabilities"}:
         raise ValueError("friend needs id, name, role and capabilities only")
-    if set(backend) - PROFILE_FIELDS - {"id", "kind"}:
-        raise ValueError("backend contains unsupported fields")
+    unsupported = set(backend) - PROFILE_FIELDS - {"id", "kind"}
+    if unsupported:
+        fields = ", ".join(sorted(key if ENV_NAME.fullmatch(key) else "<invalid>" for key in unsupported))
+        hint = (" HTTP uses POST and futurework-agent-v1 automatically. Supply endpoint as a URL only."
+                if backend.get("kind") == "http" else "")
+        raise ValueError(f"Remove unsupported backend fields: {fields}.{hint}")
     friend_id, profile_id = _id(friend["id"], "friend"), _id(backend.get("id"), "profile")
     if friend_id == "assistant" or friend_id in config["agent_execution"] or \
        friend_id in {item["id"] for item in config["groups"]["seed"]}:
@@ -83,7 +88,23 @@ def _validate(friend: dict, backend: dict, config: dict) -> tuple[str, str, str]
     if "auth_env" in backend and (not isinstance(backend["auth_env"], str)
                                    or not ENV_NAME.fullmatch(backend["auth_env"])):
         raise ValueError("auth_env must be an environment variable name")
+    validate_backend_profile(profile_id, backend, config["agent_backends"].get("defaults", {}))
+    validate_execution_profile(friend_id, kind, backend)
     return friend_id, profile_id, kind
+
+
+def validate(args: dict, config: dict) -> None:
+    """Check the candidate and on-disk collisions without changing either file."""
+    friend_id, profile_id, _ = _validate(args["friend"], args["backend"], config)
+    home = Path(config["home"])
+    friend_path = home / "abilities" / "friends" / f"{friend_id}.toml"
+    if friend_path.exists() or friend_path.is_symlink():
+        raise FileExistsError(f"friend configuration already exists: {friend_id}")
+    backend_path = home / "agent_backends.toml"
+    if backend_path.is_symlink():
+        raise ValueError("agent_backends.toml must not be a symbolic link")
+    if profile_id in tomlkit.parse(backend_path.read_text(encoding="utf-8")).get("profiles", {}):
+        raise FileExistsError(f"backend profile already exists: {profile_id}")
 
 
 def run(args: dict, config: dict) -> str:
