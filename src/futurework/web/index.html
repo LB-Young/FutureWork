@@ -7,7 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="/futurework.svg">
     <title>FutureWork · Agent Team</title>
     <link rel="stylesheet" href="styles.css?v=20261221-fold" />
-    <link rel="stylesheet" href="responsive.css?v=20261223-history-menu" />
+    <link rel="stylesheet" href="responsive.css?v=manual-compaction-1" />
   </head>
   <body>
     <div class="app-shell">
@@ -44,7 +44,12 @@
         <section class="chat-pane" aria-label="聊天区域">
           <header class="chat-header">
             <div class="header-identity"><button class="mobile-menu icon-button" id="mobileMenu" aria-label="打开团队列表">☰</button><div class="avatar assistant-avatar" id="chatAvatar">✦</div><div><h2 id="chatTitle">小未 <span class="assistant-label">个人助理</span></h2><p id="chatSubtitle">在线 · 随时为你协调团队</p></div></div>
-            <div class="header-actions"><button class="quiet-button mobile-activity-button" id="mobileActivityButton">团队消息</button><button class="quiet-button mobile-settings-button" id="mobileSettingsButton">⚙ 设置</button><div class="history-picker">
+            <div class="header-actions"><button class="quiet-button mobile-activity-button" id="mobileActivityButton">团队消息</button><button class="quiet-button mobile-settings-button" id="mobileSettingsButton">⚙ 设置</button>
+            <button type="button" class="quiet-button" id="compactContext" aria-label="压缩上下文" title="压缩上下文">
+              <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16M4 15h16M9 3l3 3 3-3M9 21l3-3 3 3"/></svg>
+              <span>压缩上下文</span>
+            </button>
+            <div class="history-picker">
               <button type="button" class="quiet-button" id="historyToggle" aria-controls="historyOptions" aria-expanded="false" aria-label="对话展示方式">
                 <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg>
                 <span>消息视图</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>
@@ -103,6 +108,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="vendor/marked.min.js?v=15.0.12"></script>
     <script src="message_render.js?v=20261213-markdown"></script>
-    <script src="app.js?v=20261223-history-menu"></script>
+    <script src="app.js?v=manual-compaction-1"></script>
   </body>
 </html>

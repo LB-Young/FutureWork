@@ -32,7 +32,7 @@ from futurework.services.group_service import GroupService, GroupServiceError
 from futurework.services.message_service import MessageService
 from futurework.services.model_config_service import ModelConfigService
 from futurework.workers.task_worker import TaskRecoveryWorker
-from futurework.kinds import ASSISTANT, FRIEND, TEAM, CONTROLLED
+from futurework.kinds import ASSISTANT, FRIEND, TEAM, CONTROLLED, NATIVE
 from futurework.integrations.model_gateway.local_discovery import LocalModelDiscovery
 
 
@@ -406,8 +406,31 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         conversation = get_conversation(conversation_id)
         if view is None:
             return database.messages(conversation_id, config["server"]["message_history_limit"])
-        return memory_store.history_view(ScopeKey(conversation["kind"], conversation_id),
-                                         database.messages(conversation_id, -1), view)
+        scope = ScopeKey(conversation["kind"], conversation_id)
+        if view == "latest":
+            return database.context_messages(scope)
+        return memory_store.history_view(scope, database.messages(conversation_id, -1), view)
+
+    @app.post("/api/v1/conversations/{conversation_id}/compact")
+    async def compact_conversation(conversation_id: str):
+        """Summarize only this session, independently of automatic token thresholds."""
+        conversation = get_conversation(conversation_id)
+        scope = ScopeKey(conversation["kind"], conversation_id)
+        if conversation_id in agent_runtime.active:
+            raise HTTPException(409, "当前会话正在执行任务，请结束后再压缩")
+        native = scope.kind == FRIEND and config["agent_execution"].get(conversation_id, {}).get("kind", NATIVE) == NATIVE
+        alias = conversation["model"] if native else config["assistant"]["model"]["id"]
+        actor = conversation_id if native else ASSISTANT
+        with agent_runtime.track_activity(conversation_id):
+            history = database.context_messages(scope)
+            try:
+                result = await agent_runtime.compactor.manual(scope, actor, alias, history)
+            except Exception as error:
+                raise HTTPException(502, f"压缩失败（{type(error).__name__}），请检查模型配置后重试") from error
+            if result["status"] == "compacted":
+                with database.transaction() as connection:
+                    database.emit(connection, "context.compacted", {"conversation_id": conversation_id})
+            return result
 
     @app.post("/api/v1/images", status_code=201)
     def upload_image(body: ImageUpload):

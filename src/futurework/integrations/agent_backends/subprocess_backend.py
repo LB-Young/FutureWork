@@ -22,7 +22,7 @@ class SubprocessBackend:
 
     def trace_input(self, request: AgentRequest) -> dict:
         """Return the exact CLI prompt and bounded history used for this turn."""
-        history = request.history[-self.profile.get("history_messages", 20):]
+        history = request.recent_history(self.profile.get("history_messages", 20))
         prompt = (f"你是{request.name}。职责：{request.role}。仅依据以下当前会话材料完成请求。\n"
                   + "\n".join(f"{item.get('speaker', item.get('from', '消息'))}: {item.get('text', '')}"
                               for item in history)

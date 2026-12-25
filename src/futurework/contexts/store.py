@@ -29,6 +29,7 @@ class MemoryStore:
         self.lock = threading.RLock()
         self.seen_ids: set[str] = set()
         self.cursor = 0
+        self._latest = {}
         self.last_user: dict[str, str] = {}
         for path in (home / "memory").rglob("messages.jsonl"):
             for line in path.read_text(encoding="utf-8").splitlines():
@@ -180,11 +181,76 @@ class MemoryStore:
         base = re.sub(r"[^\w-]+", "-", topic, flags=re.UNICODE).strip("_-")[:self.settings["max_topic_slug_chars"]]
         return f"{base or 'topic'}-{hashlib.sha256(topic.encode()).hexdigest()[:8]}"
 
-    def history_view(self, scope: ScopeKey, messages: list[dict], view: str) -> list[dict]:
+    @staticmethod
+    def _last_compaction(path: Path) -> dict:
+        """Read only the final JSONL record, even for multi-megabyte logs."""
+        chunks = []
+        with path.open("rb") as source:
+            offset = source.seek(0, os.SEEK_END)
+            while offset:
+                size = min(offset, 65536)
+                offset -= size
+                source.seek(offset)
+                block = source.read(size)
+                if not chunks:
+                    block = block.removesuffix(b"\n")
+                _, delimiter, tail = block.rpartition(b"\n")
+                chunks.append(tail)
+                if delimiter:
+                    break
+        try:
+            event = json.loads(b"".join(reversed(chunks)))
+            return event if isinstance(event, dict) else {}
+        except ValueError:
+            return {}
+
+    @staticmethod
+    def _summary_row(event: dict, key: str, stage: int) -> dict:
+        """Project only user-visible fields, excluding the diagnostic trace."""
+        return {
+            "id": key, "sender_kind": "compaction", "from": "summary", "speaker": "较早会话摘要",
+            "stage": stage, "text": event["summary"], "created_at": event.get("created_at"),
+            "actor_id": event.get("actor_id"), "source_start_message_id": event.get("source_start_message_id"),
+            "source_end_message_id": event.get("source_end_message_id"),
+        }
+
+    def latest_summary(self, scope: ScopeKey, connection) -> tuple[int, dict] | None:
+        """Resolve tool/summary IDs once per changed log using only SQLite IDs, never old bodies."""
+        path = self.directory(scope) / "compactions.jsonl"
+        with self.lock:
+            if not path.is_file():
+                return None
+            stat = path.stat()
+            version = (stat.st_mtime_ns, stat.st_size)
+            if scope in self._latest and self._latest[scope][0] == version:
+                return self._latest[scope][1]
+            event = self._last_compaction(path)
+            if (event.get("scope") == f"{scope.kind}:{scope.id}" and event.get("method") == "manual"
+                    and isinstance(event.get("summary_message_id"), str) and isinstance(event.get("stage"), int)
+                    and isinstance(event.get("source_end_message_id"), str)
+                    and isinstance(event.get("summary"), str) and event["summary"].strip()):
+                end = connection.execute("SELECT rowid FROM messages WHERE conversation_id=? AND id=?",
+                                         (scope.id, event["source_end_message_id"])).fetchone()
+                if end:
+                    checkpoint = (end["rowid"], self._summary_row(event, event["summary_message_id"], event["stage"]))
+                    self._latest[scope] = (version, checkpoint)
+                    return checkpoint
+            # Legacy/automatic summaries can end on a tool ID instead of a visible message.
+            ids = connection.execute("SELECT rowid, id FROM messages WHERE conversation_id=? ORDER BY rowid",
+                                     (scope.id,)).fetchall()
+            stages = self._summary_stages(scope, ids)
+            summary = None
+            if stages:
+                boundary, latest = stages[-1]
+                summary = (ids[boundary - 1]["rowid"] if boundary else 0, latest)
+            self._latest[scope] = (version, summary)
+            return summary
+
+    def _summary_stages(self, scope: ScopeKey, messages) -> list[tuple[int, dict]]:
         """Place summaries after the last visible source, including nested compactions."""
         path = self.directory(scope) / "compactions.jsonl"
-        if view == "all" or not path.is_file():
-            return messages
+        if not path.is_file():
+            return []
         # Tool turns and earlier summaries can be part of a later compressed prefix.
         # Never use the event time to hide messages sent while the model was summarizing.
         positions = {row["id"]: index for index, row in enumerate(messages, 1)}
@@ -208,18 +274,16 @@ class MemoryStore:
                     event.get("source_start_message_id"), *refs, event.get("source_end_message_id")
                 ] if isinstance(ref, str)), default=0)
                 positions[key] = boundary
-                stages.append((boundary, {
-                    "id": key, "sender_kind": "compaction", "from": "summary",
-                    "stage": len(stages) + 1, "text": event["summary"],
-                    "created_at": event.get("created_at"), "actor_id": event.get("actor_id"),
-                    "source_start_message_id": event.get("source_start_message_id"),
-                    "source_end_message_id": event.get("source_end_message_id"),
-                }))
-        if not stages:
+                if not event["summary"].strip():
+                    continue
+                stages.append((boundary, self._summary_row(event, key, len(stages) + 1)))
+        return stages
+
+    def history_view(self, scope: ScopeKey, messages: list[dict], view: str) -> list[dict]:
+        """Interleave all stages for inspection, leaving original messages intact."""
+        if view == "all":
             return messages
-        if view == "latest":
-            boundary, summary = stages[-1]
-            return [summary, *messages[boundary:]]
+        stages = self._summary_stages(scope, messages)
         result = []
         cursor = 0
         for boundary, summary in sorted(stages, key=lambda pair: pair[0]):

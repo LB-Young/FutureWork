@@ -483,3 +483,68 @@ def test_history_views_follow_compaction_sources_without_truncating_chat(tmp_pat
         *ids[:2], "s0", *ids[2:4], "s1", *ids[4:]]
     assert "摘要 2" not in client.get("/api/v1/conversations/assistant/messages?view=stages").text
     assert client.get(path + "?view=invalid").status_code == 422
+
+
+@pytest.mark.parametrize("target", ["assistant", "code", "group"])
+def test_manual_compaction_reuses_only_summary_and_new_turns(tmp_path, monkeypatch, target):
+    """Manual compaction is scoped, incremental, and retained across a restart."""
+    home = sample_home(tmp_path / "home")
+    app = create_app(home)
+    client = TestClient(app)
+    if target == "group":
+        target = app.state.database.groups()[0]["id"]
+    path = f"/api/v1/conversations/{target}"
+    requests = []
+
+    async def generate(self, request):
+        requests.append(request)
+        return ModelResult(text=f"阶段摘要{len(requests)}")
+
+    monkeypatch.setattr(ModelGateway, "generate", generate)
+    service = MessageService(app.state.database)
+
+    def add(text):
+        with app.state.database.transaction() as connection:
+            return service.insert(connection, target, "user", "你", text)["id"]
+
+    assert client.post(path + "/compact").json()["status"] == "unchanged"
+    first = add("第一轮的独有内容")
+    add("第二轮的独有内容")
+    app.state.config["server"]["message_history_limit"] = 1
+    assert client.post(path + "/compact").json()["count"] == 2
+    assert "第一轮的独有内容" in requests[0].messages[-1]["content"]
+    assert client.post(path + "/compact").json()["status"] == "unchanged"
+    last = add("新增问题")
+    assert client.post(path + "/compact").json()["count"] == 1
+    source = requests[1].messages[-1]["content"]
+    assert "阶段摘要1" in source and "新增问题" in source and "独有内容" not in source
+    assert len(requests) == 2
+    client = TestClient(create_app(home))
+    latest = client.get(path + "/messages?view=latest").json()
+    assert len(latest) == 1 and latest[0]["text"] == "阶段摘要2"
+    assert latest[0]["source_start_message_id"] == first and latest[0]["source_end_message_id"] == last
+    assert len(client.get(path + "/messages?view=all").json()) == 3
+    assert len(client.get(path + "/messages?view=stages").json()) == 5
+    if target in {"assistant", "code"}:
+        assert send(client, target, "接着回答").status_code == 202
+        context = str(requests[-1].messages)
+        assert "阶段摘要2" in context and "接着回答" in context and "独有内容" not in context
+
+
+def test_manual_compaction_failure_preserves_history(tmp_path, monkeypatch):
+    app = create_app(sample_home(tmp_path / "home"))
+    client = TestClient(app)
+    path = "/api/v1/conversations/assistant"
+    with app.state.database.transaction() as connection:
+        MessageService(app.state.database).insert(connection, "assistant", "user", "你", "原始提问")
+    with app.state.task_runtime.agent.track_activity("assistant"):
+        assert client.post(path + "/compact").status_code == 409
+
+    async def fail(self, request):
+        raise RuntimeError("private error")
+
+    monkeypatch.setattr(ModelGateway, "generate", fail)
+    response = client.post(path + "/compact")
+    assert response.status_code == 502 and "private error" not in response.text
+    assert client.get(path + "/messages?view=latest").json()[0]["text"] == "原始提问"
+    assert client.get("/api/v1/activity").json() == []

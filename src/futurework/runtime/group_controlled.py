@@ -73,7 +73,7 @@ class ControlledRuntime:
         calls = 0
         attempted = set()
         while completed < max_rounds and completed < max_members and calls + 2 < max_calls:
-            history = self.database.messages(group_id, self.config["server"]["message_history_limit"])
+            history = self.database.context_messages(scope, self.config["server"]["message_history_limit"])
             available = [member for member in members if member and member["id"] not in attempted]
             if not available:
                 break
@@ -92,7 +92,7 @@ class ControlledRuntime:
             with self.database.transaction() as connection:
                 self.message_service.insert(connection, group_id, "agent", self.controller.profile()["name"],
                                             f"请{chosen['name']}接着处理：{task.params.message}")
-            history = self.database.messages(group_id, self.config["server"]["message_history_limit"])
+            history = self.database.context_messages(scope, self.config["server"]["message_history_limit"])
             try:
                 answer = await retry_operation(
                     lambda: self.agent_runtime.respond(chosen, history, scope),
@@ -106,7 +106,7 @@ class ControlledRuntime:
                 self.message_service.insert(connection, group_id, "agent", chosen["name"], answer)
         if not completed:
             raise RuntimeError("all team members failed or controller finished without delegation")
-        history = self.database.messages(group_id, self.config["server"]["message_history_limit"])
+        history = self.database.context_messages(scope, self.config["server"]["message_history_limit"])
         summary = await retry_operation(
             lambda: self.agent_runtime.respond(
                 self.controller.profile(), history + [{"from": "me", "text": "请以小未身份向用户汇报本轮群聊的处理结果、未完成事项和下一步。仅依据群内实际回复。"}], scope),

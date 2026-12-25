@@ -50,6 +50,7 @@ let messages = [];
 const pendingMessages = new Map();
 const drafts = new Map();
 const historyViews = new Map();
+const compacting = new Set();
 const currentView = () => historyViews.get(selected) || 'latest';
 let historyRequest = 0;
 let selected = 'assistant';
@@ -92,6 +93,7 @@ function statusLabel(id) {
 
 function updateStatuses() {
   if (!bootstrap) return;
+  updateCompactButton();
   document.querySelectorAll('[data-run]').forEach((node) => {
     const state = runState(node.dataset.run);
     if (node.dataset.state !== state) {
@@ -212,7 +214,45 @@ function renderSummary(message) {
   </section>`;
 }
 
+function updateCompactButton() {
+  const button = $('#compactContext');
+  const busy = compacting.has(selected);
+  const blocked = running.has(selected) || [...sending.values()].includes(selected);
+  const native = agents.some(a => a.id === selected && a.execution_kind === 'native');
+  const model = native ? '当前好友的模型' : '小未的模型';
+  button.disabled = busy || blocked;
+  button.setAttribute('aria-busy', String(busy));
+  button.querySelector('span').textContent = busy ? '压缩中…' : '压缩上下文';
+  button.title = busy ? '正在生成会话摘要' : blocked ? '任务结束后可压缩' :
+    `使用${model}合并上次摘要和新增消息，保留全部原文`;
+}
+
+$('#compactContext').addEventListener('click', async () => {
+  const id = selected;
+  if (compacting.has(id)) return;
+  const name = itemById(id)?.name || bootstrap.ui.assistant_name;
+  compacting.add(id);
+  updateCompactButton();
+  try {
+    const result = await api(`/conversations/${encodeURIComponent(id)}/compact`, { method: 'POST' });
+    if (result.status === 'unchanged') return showToast(`${name}没有需要压缩的新消息`);
+    historyViews.set(id, 'latest');
+    if (selected === id) {
+      try { await refresh(); }
+      catch { return showToast('摘要已保存，请刷新页面查看'); }
+    }
+    showToast(`${name}已压缩 ${result.count} 条消息，原文已保留`);
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    compacting.delete(id);
+    updateCompactButton();
+    void syncActivity();
+  }
+});
+
 function renderChat() {
+  updateCompactButton();
   const assistant = selected === 'assistant';
   const item = itemById(selected);
   if (!assistant && !item) { selected = 'assistant'; return renderChat(); }
@@ -779,7 +819,7 @@ function connectEvents() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => refresh().catch((error) => showToast(error.message)), clientConfig.eventRefreshMs);
   };
-  for (const eventName of ['message.created', 'agent.created', 'agent.updated', 'group.created', 'approval.created', 'approval.resolved', 'task.updated', 'inbox.updated']) {
+  for (const eventName of ['context.compacted', 'message.created', 'agent.created', 'agent.updated', 'group.created', 'approval.created', 'approval.resolved', 'task.updated', 'inbox.updated']) {
     eventSource.addEventListener(eventName, onEvent);
   }
   eventSource.onerror = () => {

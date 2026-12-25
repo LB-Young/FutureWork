@@ -37,7 +37,7 @@ class SwarmRuntime:
             raise RuntimeError("team has no active responders")
         completed = 0
         for member in selected:
-            history = self.database.messages(group["id"], self.config["server"]["message_history_limit"])
+            history = self.database.context_messages(ScopeKey(TEAM, group["id"]), self.config["server"]["message_history_limit"])
             try:
                 answer = await retry_operation(
                     lambda: self.agent_runtime.respond(member, history, ScopeKey(TEAM, group["id"])),

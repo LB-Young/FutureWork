@@ -120,3 +120,16 @@ def test_uncompressible_fixed_prompt_raises_before_provider_call(tmp_path):
             ModelRequest("default_fast", [{"role": "system", "content": "x" * 10000}]),
             ScopeKey("assistant", "assistant"), "assistant"))
     assert gateway.calls == 0
+
+
+def test_manual_compaction_folds_every_chunk_and_commits_once(tmp_path):
+    gateway = Gateway()
+    compactor, store = _setup(tmp_path, gateway)
+    compactor.policy["max_source_chars"] = 100
+    compactor.trace_enabled = False
+    scope = ScopeKey("agent", "research")
+    rows = [{"id": "m1", "sender_kind": "user", "speaker": "你", "text": "长对话" * 125}]
+    result = asyncio.run(compactor.manual(scope, "research", "default_fast", rows))
+    assert gateway.calls > 1 and result["count"] == 1
+    event = json.loads((store.directory(scope) / "compactions.jsonl").read_text())
+    assert event["source_ids"] == ["m1"] and "source_messages" not in event

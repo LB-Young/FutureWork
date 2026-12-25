@@ -30,7 +30,7 @@ class HttpBackend:
         return {"protocol": "futurework-agent-v1", "agent_id": request.agent_id,
                 "scope": {"type": request.scope_type, "id": request.scope_id},
                 "message": request.prompt,
-                "history": list(request.history[-self.profile.get("history_messages", 20):])}
+                "history": list(request.recent_history(self.profile.get("history_messages", 20)))}
 
     async def health(self) -> dict:
         async with httpx.AsyncClient(timeout=self.profile.get("health_timeout_seconds", 10)) as client:

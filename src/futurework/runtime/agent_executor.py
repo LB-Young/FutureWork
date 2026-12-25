@@ -79,8 +79,8 @@ class AgentRuntime:
             scope = ScopeKey(FRIEND, agent["id"])
         else:
             raise ValueError("AgentRuntime requires an Agent conversation")
-        history = database.messages(task.params.conversation_id,
-                                    self.config["server"]["message_history_limit"])
+        history = database.context_messages(scope,
+                                            self.config["server"]["message_history_limit"])
         response = await self.respond_with_result(agent, history, scope)
         with database.transaction() as connection:
             message_service.insert(connection, task.params.conversation_id, "agent",
@@ -249,6 +249,8 @@ class AgentRuntime:
                        "能自行处理的技术问题继续协调解决，不要求用户排查工具参数或选择内部修复路线。")
         messages = [{"role": "system", "content": system, "message_id": str(uuid4())}]
         messages.extend({"role": "user" if item["from"] in {"me", "delegate"} else "assistant",
+                         **({key: item.get(key) for key in ("source_start_message_id", "source_end_message_id")}
+                            if item.get("sender_kind") == "compaction" else {}),
                          "source_id": str(item.get("id", "")), "message_id": str(item.get("id") or uuid4()),
                          "content": f"{item.get('speaker', run.name)}：{item['text']}" if item["from"] != "me" else item["text"]}
                         for item in run.history)

@@ -14,6 +14,13 @@ class AgentRequest:
     prompt: str
     history: tuple[dict, ...]
 
+    def recent_history(self, limit: int) -> tuple[dict, ...]:
+        """Keep the current summary alongside the configured number of recent turns."""
+        recent = self.history[-limit:]
+        if len(self.history) > limit and self.history[0].get("sender_kind") == "compaction":
+            return (self.history[0], *recent)
+        return recent
+
 
 @dataclass(frozen=True)
 class AgentBackendResult:

@@ -186,6 +186,20 @@ class Database:
             row = connection.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
             return decode_group(row) if row else None
 
+    def context_messages(self, scope, limit: int = -1) -> list[dict]:
+        """Fetch only the visible suffix after the latest scoped compression checkpoint."""
+        if not self.journal:
+            return self.messages(scope.id, limit)
+        with self.transaction() as connection:
+            checkpoint = self.journal.latest_summary(scope, connection)
+            if checkpoint:
+                boundary, summary = checkpoint
+                rows = connection.execute(
+                    "SELECT * FROM messages WHERE conversation_id=? AND rowid>? ORDER BY rowid DESC LIMIT ?",
+                    (scope.id, boundary, limit)).fetchall()
+                return [dict(summary), *(self.message_dict(connection, row) for row in reversed(rows))]
+        return self.messages(scope.id, limit)
+
     def messages(self, conversation_id: str, limit: int) -> list[dict]:
         with self.transaction() as connection:
             rows = connection.execute(
