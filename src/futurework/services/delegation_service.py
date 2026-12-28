@@ -157,7 +157,7 @@ class DelegationService:
                 connection, ASSISTANT, "agent", self.config["ui"]["assistant_name"],
                 f"已将任务交给群聊「{group['name']}」，正在后台执行。完成后我会在这里汇报结果。",
                 task_id=task_id)
-            self.message_service.insert(connection, group_id, "delegate", self.config["ui"]["assistant_name"],
+            assignment = self.message_service.insert(connection, group_id, "delegate", self.config["ui"]["assistant_name"],
                                         f"请协作处理：{request}", task_id=task_id)
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "running"})
         params = RunParams.from_platform("schedule", {**group, "kind": TEAM},
@@ -165,6 +165,7 @@ class DelegationService:
         task = TaskFactory().create(params)
         self.running[task_id] = asyncio.current_task()
         try:
+            task.input_message = assignment
             completed = await self.team_runtime.run(task)
             if not completed:
                 raise RuntimeError("team produced no completed replies")

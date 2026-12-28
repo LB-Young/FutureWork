@@ -99,11 +99,26 @@ class AgentRuntime:
     async def run_with_result(self, run: AgentRun) -> AgentResponse:
         """Track direct, delegated, external, workflow and group member turns."""
         with self.track_activity(run.agent_id):
-            return await self._execute_turn(run)
+            run_id = str(uuid4())
 
-    async def _execute_turn(self, run: AgentRun) -> AgentResponse:
+            def record(kind, **fields):
+                if self.config["trace"]["enabled"]:
+                    self.memory_store.record(run.scope, "turns", {
+                        "type": kind, "run_id": run_id, "actor_id": run.agent_id, **fields,
+                    })
+
+            record("turn_start", request={"history": run.history, "tools": run.tools,
+                                          "role": run.role, "model": run.model_alias})
+            try:
+                result = await self._execute_turn(run, run_id)
+            except (Exception, asyncio.CancelledError) as error:
+                record("turn_error", error_type=type(error).__name__, error=str(error))
+                raise
+            record("turn_end", response=asdict(result))
+            return result
+
+    async def _execute_turn(self, run: AgentRun, run_id: str) -> AgentResponse:
         """Run one Agent loop with bounded model recovery and tool feedback."""
-        run_id = str(uuid4())
         trace = self.config["trace"]["enabled"]
         task_id = next((item.get("task_id") for item in reversed(run.history)
                         if item.get("task_id")), None)
@@ -411,6 +426,11 @@ class AgentRuntime:
                                          "content": "本条消息已向该接收方委派。请使用前次委派的结果汇报进展，不要重复派单。"})
                         continue
                 tool_used = True
+                if trace:
+                    self.memory_store.record(run.scope, "turns", {
+                        "type": "tool_request", "run_id": run_id, "actor_id": run.agent_id,
+                        "call_id": call.id, "tool": call.name, "arguments": call.arguments,
+                    })
                 output = await tool_executor.execute(ToolCall(call.id, run.agent_id, run.scope,
                                                               call.name, call.arguments))
                 if call.name == "delegate_task" and output.success:

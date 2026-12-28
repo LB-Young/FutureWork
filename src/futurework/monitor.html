@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FutureWork · 执行监控</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#182737;font:14px/1.6 system-ui,sans-serif}
+header,.bar{display:flex;align-items:center;gap:10px;padding:14px 20px;border-bottom:1px solid #dde4ea}
+header{background:#132d35;color:white}header b{font-size:18px}header span{margin-left:auto;color:#96e0cb}
+button,input,select{font:inherit;border:1px solid #dbe2e8;background:white;color:inherit;padding:6px 12px;border-radius:7px}
+button{cursor:pointer;color:#284052}button:hover{background:#edf6f4}
+main{display:grid;grid-template-columns:255px 265px minmax(0,1fr);height:calc(100dvh - 67px)}
+aside,article{overflow:auto;border-right:1px solid #dde4ea}aside{background:white;padding:16px 12px}
+h2{font-size:15px;margin:0 0 14px}input,select{width:100%;margin-bottom:10px}
+aside button{display:block;text-align:left;width:100%;border:0;margin:4px 0;padding:11px;overflow-wrap:anywhere}
+small{display:block;color:#67788a;font:12px/1.8 system-ui}button.active{background:#e1f4ee;box-shadow:inset 3px 0 #06806b;color:#006653}
+em{float:right;font-size:12px;font-style:normal;color:#007660}.bad{color:#bc4136}
+.bar{background:white;position:sticky;top:0;flex-wrap:wrap}.bar b{flex:1;overflow-wrap:anywhere}
+section{padding:18px}pre{background:white;border:1px solid #dde4ea;border-radius:9px;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 ui-monospace,monospace}
+@media(max-width:900px){main{grid-template-columns:40% 60%;grid-template-rows:32% 68%}article{grid-column:1/-1}header{padding:10px;gap:5px}header b{font-size:14px}header span{font-size:11px}}
+nav{display:flex;gap:4px;padding:4px;background:#edf1f5;border-radius:9px;margin-bottom:14px}
+nav button{flex:1;margin:0;text-align:center;padding:6px;background:transparent}
+nav button.active{background:white;box-shadow:0 1px 4px #19354520}
+#steps h3{font-size:13px;background:#e9f0f4;color:#35516a;padding:7px 10px;border-radius:5px;margin:15px 0 4px}
+#steps h3:first-child{margin-top:0}
+#runs small{white-space:pre-line}
+#detail .jump{display:block;text-align:left;width:100%;margin:8px 0;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.jump strong{display:block;color:#007660;margin-bottom:4px}
+</style>
+<header><b>FutureWork · 执行监控</b><span id="sync"></span><button id="pause">暂停</button><button id="refresh">刷新</button></header>
+<main>
+<aside><nav aria-label="监控视图"><button class="active" id="individual">Agent</button><button id="groups">群聊</button></nav><select id="agent" aria-label="筛选 Agent"><option value="">全部 Agent</option></select><input id="query" type="search" placeholder="搜索 Agent、会话、运行 ID" aria-label="搜索执行记录"><div id="runs"></div></aside>
+<aside><h2 id="stepsHeading">执行步骤</h2><div id="steps"></div></aside>
+<article><div class="bar"><b id="title">步骤详情</b><button id="raw">原始事件</button><button id="copy">复制 JSON</button></div>
+<section><small>仅显示已保存的记录。内容可能含敏感信息，请谨慎分享。</small><div id="detail"></div></section></article>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false})
+const json = x => JSON.stringify(x,null,2)
+let grouped=false, runs=[], steps=[], selected='', current=0, paused=false, raw=false, revision='', ticket=0
+function node(tag,text,cls=''){
+  const el=document.createElement(tag)
+  el.textContent=text
+  el.className=cls
+  return el
+}
+function item(parent,label,sub,state,active,click){
+  const btn=node('button','',active?'active':'')
+  btn.append(node('em',state,['异常','部分失败','已取消'].includes(state)?'bad':''),node('b',label),node('small',sub))
+  btn.onclick=click
+  $(parent).append(btn)
+}
+function identity(r){return grouped?r.scope:r.actor}
+function updateAgents(){
+  const select=$('agent')
+  const choices=new Map()
+  for(const r of runs){
+    const id=identity(r)
+    if(id&&!choices.has(id))choices.set(id,grouped?(r.name||id)+' · '+id:r.actor)
+  }
+  const value=select.value
+  if(value&&!choices.has(value))choices.set(value,value)
+  const options=[...choices].sort()
+  if(json(options)===select.dataset.actors)return
+  select.dataset.actors=json(options)
+  select.replaceChildren(new Option(grouped?'全部群聊':'全部 Agent',''),...options.map(([id,label])=>new Option(label,id)))
+  select.value=value
+}
+function filteredRuns(){
+  const q=$('query').value.trim().toLowerCase()
+  return runs.filter(r=>(!$('agent').value||identity(r)===$('agent').value)&&
+    [r.actor,r.scope,r.id,r.state,r.name,r.query].join(' ').toLowerCase().includes(q))
+}
+function list(visible){
+  $('runs').replaceChildren()
+  for(const r of visible){
+    const info=grouped?(r.name||r.scope)+' · '+(r.mode==='controlled'?'中控':'自由讨论'):r.scope
+    item('runs',grouped?r.query||'群聊消息':r.actor||r.scope,
+      info+'\n'+new Date(r.start).toLocaleString('zh-CN')+' · '+r.id.slice(0,8),
+      r.state,r.id===selected,()=>{selected=r.id;current=0;revision='';refresh(true)})
+  }
+  if(!visible.length)$('runs').textContent=runs.length?'没有匹配的执行':grouped?
+    '暂无群聊记录。请重启更新后的主程序，再向群聊发送消息。':'暂无记录。请开启 trace 后发送消息。'
+}
+function timeline(events){
+  const result=[], pending=new Map()
+  for(const e of events){
+    const call=e.type.startsWith('tool_')?'tool:'+e.call_id:e.approval_id||e.model_call_id||e.call_id
+    const key=call&&e.run_id+":"+call
+    if(key && /_(response|error|decision|call)$/.test(e.type) && pending.has(key)){
+      pending.get(key).push(e)
+      pending.delete(key)
+    }else{
+      const group=[e]
+      result.push(group)
+      const key=call&&e.run_id+":"+call
+    if(key && e.type.endsWith('_request'))pending.set(key,group)
+    }
+  }
+  return result
+}
+const stages={controller:'中控决策',member:'成员处理',summary:'中控汇总',query:'收到群消息',result:'处理结果'}
+const names={group_start:'群聊全程',group_policy:'调度限制',group_candidates:'候选成员',group_route:'发言安排',
+  group_message:'发送到群聊',group_summary:'开始汇总',group_end:'群聊完成',group_error:'群聊异常',
+  controller_error:'调度异常',turn_start:'开始执行',turn_end:'最终回复',turn_error:'执行异常',model_request:'模型调用',
+  external_request:'外部 Agent',external_approval_request:'外部审批',context_compaction:'上下文压缩',
+  model_preparation_error:'模型准备失败',tool_call:'工具调用',tool_request:'工具调用'}
+function choose(i){
+  current=i
+  render()
+  document.querySelector('article').scrollTop=0
+  $('steps').querySelector('.active')?.scrollIntoView({block:'nearest'})
+}
+function overview(){
+  const start=steps[0][0]
+  const path=steps.filter(([e])=>e.type==='turn_start').map(([e])=>
+    (e.member_name||e.actor_id)+(e.stage==='controller'?'（决策）':e.stage==='summary'?'（汇总）':''))
+  $('detail').append(node('b','处理顺序'),node('pre',path.join(' → ')||'等待成员处理'))
+  steps.forEach(([e],i)=>{
+    if(e.type!=='turn_start')return
+    const btn=node('button',(e.member_name||e.actor_id)+' · '+stages[e.stage])
+    btn.onclick=()=>choose(i)
+    $('detail').append(btn)
+  })
+  $('detail').append(node('h3','群内消息 · 点击查看对应步骤'))
+  steps.forEach(([e],i)=>{
+    if(!['group_start','group_message'].includes(e.type))return
+    const m=i?e.response:start.request
+    if(!m)return
+    const btn=node('button','','jump')
+    btn.append(node('strong',m.speaker+' · '+time(e.created_at)),node('span',m.text))
+    btn.onclick=()=>choose(i)
+    $('detail').append(btn)
+  })
+}
+function render(){
+  $('steps').replaceChildren()
+  let section=''
+  steps.forEach(([e,out],i)=>{
+    const heading=(stages[e.stage]||'')+(e.member_name?' · '+e.member_name:'')
+    if(grouped && (section!==heading||e.type==='turn_start'&&steps[i-1]?.[0].type==='turn_error')){
+      $('steps').append(node('h3',heading))
+      section=heading
+    }
+    const last=out||e
+    let label=(names[e.type]||e.type)+' '+(e.tool||e.alias||e.backend_kind||'')
+    if(e.type==='group_route')label='安排 → '+(e.response.order?.join(' → ')||e.response.chosen||'无后续成员')
+    if(e.type==='group_message')label=e.response.speaker+' → 群聊'
+    if(grouped&&e.type==='turn_start')label='收到的输入 · '+e.actor_id
+    if(grouped&&e.type==='turn_end')label='本次输出'
+    const ms=out?Date.parse(out.created_at)-Date.parse(e.created_at):e.duration_ms
+    const status=last.type.endsWith('_error')||last.success===false?'异常':
+      !out&&e.type.endsWith('_request')?'未返回':ms!=null?ms+' ms':''
+    item('steps',(i+1)+'. '+label,time(e.created_at)+'  '+(e.phase||last.decision||''),status,i===current,
+      ()=>choose(i))
+    if(i===current)$('title').textContent=label
+  })
+  $('detail').replaceChildren()
+  $('raw').textContent=raw?'输入 / 输出':'原始事件'
+  if(!steps.length){$('title').textContent='步骤详情';return}
+  const [e,out]=steps[current]
+  function block(label,data){
+    if(data!==undefined)$('detail').append(node('b',label),node('pre',typeof data==='string'?data:json(data)))
+  }
+  if(grouped){
+    const start=steps[0][0]
+    $('detail').append(node('small',(start.group_name||e.scope)+' · '+(stages[e.stage]||'')+' '+(e.member_name||'')))
+    block('原始问题',start.query)
+    if(e.type==='group_start'&&!raw)overview()
+    block('群聊执行 ID',selected)
+  }
+  if(!grouped||e.run_id!==selected)block('运行 ID',e.run_id)
+  if(raw){block('事件 JSON',steps[current]);return}
+  if(e.type==='group_summary')block('转入汇总的原因',({
+    budget:'达到轮次、成员数或调用次数限制',no_candidates:'没有剩余候选成员',
+    controller_error:'中控选择失败，汇总已完成的回复',no_selection:'本轮中控未选出下一位成员'
+  })[e.request.stop_reason])
+  if(e.type==='group_start')block('群聊设置',{mode:e.mode,members:e.members,source:e.source})
+  if(grouped&&e.type==='turn_start'){
+    block('成员配置',{role:e.request.role,model:e.request.model,tools:e.request.tools})
+    e.request.history.forEach((m,i)=>block('消息 '+(i+1)+' · '+(m.speaker||m.from||m.role),m.text??m))
+  }else if(Array.isArray(e.request?.messages)){
+    e.request.messages.forEach((m,i)=>{
+      block('输入 '+(i+1)+' · '+m.role,m.content)
+      if(m.tool_calls)block('调用参数',m.tool_calls)
+    })
+    const tools=e.request.tools||[]
+    if(tools.length){
+      const fold=node('details','')
+      fold.append(node('summary','可用工具 · '+tools.length),node('pre',json(tools)))
+      $('detail').append(fold)
+    }
+  }else block('输入',e.request??e.arguments??e.messages_before??e.event)
+  block('传输输入',e.transport_input)
+  block('工具原始结果',(out||e).raw_output)
+  block('返回给 Agent',(out||e).returned_output)
+  block('审批或执行决策',(out||e).decision)
+  block('输出',out?.response??e.response??e.messages_after)
+  block('传输输出',out?.transport_output)
+  if((out||e).type.endsWith('_error')||(out||e).success===false)block('异常详情',out||e)
+  if(e.type.endsWith('_request')&&!out)block('状态','尚未记录返回结果')
+}
+async function get(url){
+  const response=await fetch(url)
+  if(!response.ok)throw Error(response.status)
+  return response.json()
+}
+async function refresh(local=false){
+  const id=++ticket
+  try{
+    const endpoint=grouped?'/groups':'/runs'
+    const data=local?runs:await get(endpoint)
+    if(id!==ticket)return
+    runs=data
+    updateAgents()
+    const filtered=filteredRuns()
+    const run=filtered.find(r=>r.id===selected)||filtered[0]
+    if(selected!==run?.id){selected=run?.id||'';current=0}
+    list(filtered)
+    const next=json(run)||'empty'
+    if(next!==revision){
+      const events=run?await get(endpoint+'/'+encodeURIComponent(selected)):[]
+      if(id!==ticket)return
+      steps=timeline(events)
+      current=Math.min(current,Math.max(0,steps.length-1))
+      revision=next
+      render()
+    }
+    $('sync').textContent=paused?'已暂停':'● '+time(Date.now())
+  }catch(error){
+    if(id===ticket)$('sync').textContent=grouped&&error.message==='404'?'请重启 Monitor 加载群聊接口':'读取失败，请刷新'
+  }
+}
+function resetSelection(){
+  selected=''
+  current=0
+  steps=[]
+  revision=''
+  render()
+}
+function switchView(value){
+  if(grouped===value)return
+  grouped=value
+  runs=[]
+  $('individual').classList.toggle('active',!value)
+  $('groups').classList.toggle('active',value)
+  $('stepsHeading').textContent=value?'群聊处理顺序':'执行步骤'
+  $('query').value=''
+  $('query').placeholder=value?'搜索群名、问题、运行 ID':'搜索 Agent、会话、运行 ID'
+  $('agent').setAttribute('aria-label',value?'筛选群聊':'筛选 Agent')
+  $('agent').value=''
+  delete $('agent').dataset.actors
+  updateAgents()
+  resetSelection()
+  list([])
+  refresh()
+}
+$('groups').onclick=()=>switchView(true)
+$('individual').onclick=()=>switchView(false)
+$('agent').onchange=()=>{resetSelection();refresh(true)}
+$('query').oninput=()=>refresh(true)
+$('refresh').onclick=()=>{revision='';refresh()}
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'继续':'暂停';$('sync').textContent=paused?'已暂停':'';if(!paused)refresh()}
+$('raw').onclick=()=>{raw=!raw;render()}
+$('copy').onclick=async()=>{
+  if(!steps.length)return
+  try{await navigator.clipboard.writeText(json(steps[current]));$('copy').textContent='已复制'}
+  catch{$('copy').textContent='复制失败'}
+  setTimeout(()=>$('copy').textContent='复制 JSON',1500)
+}
+refresh()
+setInterval(()=>{if(!paused&&!document.hidden)refresh()},2500)
+</script>
+</html>

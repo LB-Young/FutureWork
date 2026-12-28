@@ -26,6 +26,7 @@ class Task:
     kind: TaskKind
     params: RunParams
     status: str = "created"
+    input_message: dict | None = None
 
 
 class TaskFactory:

@@ -11,10 +11,18 @@ def main(argv: list[str] | None = None) -> int:
     """Parse a command, initialize the selected home, and run its entry point."""
     parser = argparse.ArgumentParser(prog="futurework")
     parser.add_argument("--home", help="Override ~/.FutureWork")
-    parser.add_argument("command", nargs="?", choices=("init", "paths", "doctor", "serve", "app", "api", "chat"), default="serve")
+    parser.add_argument("command", nargs="?", choices=("init", "paths", "doctor", "serve", "app", "api", "chat", "monitor"), default="serve")
     parser.add_argument("--conversation", default="assistant", help="Conversation ID for chat")
     parser.add_argument("--message", help="One chat message")
+    parser.add_argument("--port", type=int, default=8767, help="Local monitor port")
     args = parser.parse_args(argv)
+    if args.command == "monitor":
+        import uvicorn
+        from futurework.home import home_path
+        from futurework.monitor import create_monitor
+
+        uvicorn.run(create_monitor(home_path(args.home)), host="127.0.0.1", port=args.port)
+        return 0
     home = ensure_home(args.home)
     if args.command in {"init", "paths"}:
         print(home)

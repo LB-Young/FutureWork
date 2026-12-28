@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from futurework.contexts.summarizer import ExperienceSummarizer
 from futurework.contexts.types import ScopeKey
+from futurework.contexts.team_trace import active_team
 from futurework.kinds import ASSISTANT, FRIEND, TEAM
 
 
@@ -295,9 +296,12 @@ class MemoryStore:
 
     def record(self, scope: ScopeKey, category: str, payload: dict) -> None:
         """Append one complete scoped diagnostic event with a stable event ID."""
-        if category not in {"model_calls", "external_calls", "tool_calls", "compactions"}:
+        if category not in {"group_queries", "turns", "model_calls", "external_calls", "tool_calls", "compactions"}:
             raise ValueError("unknown diagnostic category")
+        trace = active_team.get()
+        fields = trace.fields() if trace and scope == trace.scope else {}
         self._append_jsonl(self.directory(scope) / f"{category}.jsonl", {
+            **fields,
             "schema_version": 2, "event_id": str(uuid4()),
             "scope": f"{scope.kind}:{scope.id}",
             "created_at": datetime.now(timezone.utc).isoformat(), **payload,

@@ -105,6 +105,7 @@ class TaskRuntime:
                         connection.execute("UPDATE messages SET task_id=? WHERE id=?",
                                            (task_id, user_message["id"]))
             elif task.kind in {TaskKind.GROUP_SWARM, TaskKind.GROUP_CONTROLLED}:
+                task.input_message = user_message
                 await self.team.run(task)
                 task_id = None
             else:

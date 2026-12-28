@@ -25,7 +25,7 @@ class SwarmRuntime:
         self.message_service, self.agent_runtime = message_service, agent_runtime
         self.policy = SwarmPolicy()
 
-    async def run(self, task) -> int:
+    async def run(self, task, trace) -> int:
         """Allow selected members to respond in sequence without a controller."""
         group = task.params.target.record
         settings = self.config["group_reply"].get(group["id"], {})
@@ -33,21 +33,29 @@ class SwarmRuntime:
                            settings.get("max_total_model_calls", self.config["runtime"]["max_model_calls"])))
         members = [self.database.agent(member_id) for member_id in group["members"]]
         selected = self.policy.responders(members, task.params.message, limit)
+        trace.record("group_route", request={"text": task.params.message, "limit": limit,
+                     "active": [m["id"] for m in members if m and m["status"] == "active"]},
+                     response={"order": [m["id"] for m in selected],
+                               "mentioned": [m["id"] for m in selected if f"@{m['name']}" in task.params.message]})
         if not selected:
             raise RuntimeError("team has no active responders")
         completed = 0
         for member in selected:
             history = self.database.context_messages(ScopeKey(TEAM, group["id"]), self.config["server"]["message_history_limit"])
+            trace.begin("member", member["name"])
+            failed = False
             try:
                 answer = await retry_operation(
                     lambda: self.agent_runtime.respond(member, history, ScopeKey(TEAM, group["id"])),
                     self.config["retry"]["team_retry"])
             except (RuntimeError, httpx.HTTPError, KeyError, IndexError, ValueError) as error:
+                failed = True
                 answer = f"模型暂时不可用：{type(error).__name__}。请检查配置后重试。"
             else:
                 completed += 1
             with self.database.transaction() as connection:
-                self.message_service.insert(connection, group["id"], "agent", member["name"], answer)
+                posted = self.message_service.insert(connection, group["id"], "agent", member["name"], answer)
+            trace.posted(posted, failed)
         if not completed:
             raise RuntimeError("all team members failed")
         return completed
