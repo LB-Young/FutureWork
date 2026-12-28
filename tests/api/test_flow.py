@@ -548,3 +548,24 @@ def test_manual_compaction_failure_preserves_history(tmp_path, monkeypatch):
     assert response.status_code == 502 and "private error" not in response.text
     assert client.get(path + "/messages?view=latest").json()[0]["text"] == "原始提问"
     assert client.get("/api/v1/activity").json() == []
+
+
+def test_controlled_group_can_answer_without_delegation(tmp_path, monkeypatch):
+    prompts = []
+
+    async def fake_respond(self, agent, history, scope=None):
+        assert agent["id"] == "assistant"
+        prompts.append(history[-1]["text"])
+        return '{"action":"finish"}' if len(prompts) == 1 else "小绘负责设计，言言负责写作。"
+
+    monkeypatch.setattr("futurework.model.AgentRuntime.respond", fake_respond)
+    client = TestClient(create_app(sample_home(tmp_path / "home")))
+    group = client.post("/api/v1/groups", json={
+        "name": "中控讨论", "member_ids": ["design", "write"], "mode": "controlled"}).json()
+    group_id = group["id"]
+    assert send(client, group_id, "这个团队能干嘛").status_code == 202
+    messages = client.get(f"/api/v1/conversations/{group_id}/messages").json()
+    assert [m["speaker"] for m in messages] == ["你", "小未"]
+    assert messages[-1]["text"] == "小绘负责设计，言言负责写作。"
+    assert len(prompts) == 2
+    assert all(word in prompts[-1] for word in ("小绘", "言言", "这个团队能干嘛"))

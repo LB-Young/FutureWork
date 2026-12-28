@@ -46,7 +46,10 @@ class GroupController:
                               if any(member["id"] == item for member in active)), None)
         if decision.get("action", "delegate") != "delegate" or not isinstance(member_id, str):
             raise ValueError("controller returned invalid action")
-        return next((member for member in active if member["id"] == member_id), None)
+        chosen = next((member for member in active if member["id"] == member_id), None)
+        if chosen is None:
+            raise ValueError("controller selected an unavailable member")
+        return chosen
 
 
 class ControlledRuntime:
@@ -75,9 +78,10 @@ class ControlledRuntime:
         calls = 0
         attempted = set()
         stop = "budget"
+        direct_prompt = None
         while completed < max_rounds and completed < max_members and calls + 2 < max_calls:
             history = self.database.context_messages(scope, self.config["server"]["message_history_limit"])
-            available = [member for member in members if member and member["id"] not in attempted]
+            available = [member for member in members if member and member["status"] == "active" and member["id"] not in attempted]
             trace.begin("controller", self.controller.profile()["name"])
             trace.record("group_candidates", request={"round": calls // 2 + 1,
                          "active": [m["id"] for m in available if m["status"] == "active"]})
@@ -98,6 +102,12 @@ class ControlledRuntime:
             trace.record("group_route", response={"chosen": chosen["id"] if chosen else None})
             if chosen is None:
                 stop = "no_selection"
+                if not attempted:
+                    roster = "；".join(f"{m['name']}（{m['role']}）" for m in available)
+                    direct_prompt = (
+                        f"本群可用成员及职责：{roster}。本轮未指派成员。"
+                        "请以小未身份直接回答用户的问题，不要输出调度 JSON，也不要声称已执行任务。"
+                        f"用户问题：{task.params.message}")
                 break
             attempted.add(chosen["id"])
             with self.database.transaction() as connection:
@@ -120,15 +130,16 @@ class ControlledRuntime:
             with self.database.transaction() as connection:
                 posted = self.message_service.insert(connection, group_id, "agent", chosen["name"], answer)
             trace.posted(posted, failed)
-        if not completed:
-            raise RuntimeError("all team members failed or controller finished without delegation")
+        if not completed and direct_prompt is None:
+            raise RuntimeError("no team member completed a reply")
         history = self.database.context_messages(scope, self.config["server"]["message_history_limit"])
+        prompt = direct_prompt or "请以小未身份向用户汇报本轮群聊的处理结果、未完成事项和下一步。仅依据群内实际回复。"
         trace.begin("summary", self.controller.profile()["name"])
         trace.record("group_summary", request={"completed": completed, "calls_before_summary": calls,
                                               "stop_reason": stop})
         summary = await retry_operation(
             lambda: self.agent_runtime.respond(
-                self.controller.profile(), history + [{"from": "me", "text": "请以小未身份向用户汇报本轮群聊的处理结果、未完成事项和下一步。仅依据群内实际回复。"}], scope),
+                self.controller.profile(), history + [{"from": "me", "text": prompt}], scope),
             self.config["retry"]["team_retry"])
         with self.database.transaction() as connection:
             posted = self.message_service.insert(connection, group_id, "agent", self.controller.profile()["name"], summary)
