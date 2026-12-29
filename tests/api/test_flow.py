@@ -232,7 +232,7 @@ def test_approval_updates_agent_toml(tmp_path):
 def test_swarm_and_controlled_group_replies(tmp_path, monkeypatch):
     async def fake_respond(self, agent, history, scope=None):
         if agent["id"] == "assistant":
-            return "小未汇报结果" if "汇报本轮" in history[-1]["text"] else '{"action":"delegate","agent_id":"design"}'
+            return "NO_SUMMARY" if "汇报本轮" in history[-1]["text"] else '{"action":"delegate","agent_id":"design"}'
         return f"{agent['name']} 的回复"
 
     monkeypatch.setattr("futurework.model.AgentRuntime.respond", fake_respond)
@@ -249,7 +249,7 @@ def test_swarm_and_controlled_group_replies(tmp_path, monkeypatch):
     controlled_id = controlled.json()["id"]
     assert send(client, controlled_id, "请安排设计").status_code == 202
     speakers = [item["speaker"] for item in client.get(f"/api/v1/conversations/{controlled_id}/messages").json()]
-    assert speakers == ["你", "小未", "小绘", "小未"]
+    assert speakers == ["你", "小绘"]
 
 
 def test_installed_web_page_and_bootstrap_are_served(tmp_path):
@@ -295,7 +295,7 @@ def test_controlled_group_can_assign_two_members_and_summarize(tmp_path, monkeyp
     group_id = response.json()["id"]
     assert send(client, group_id, "请设计并写发布文案").status_code == 202
     speakers = [item["speaker"] for item in client.get(f"/api/v1/conversations/{group_id}/messages").json()]
-    assert speakers == ["你", "小未", "小绘", "小未", "言言", "小未"]
+    assert speakers == ["你", "小绘", "言言", "小未"]
     assert len(decisions) == 2
     assert "小绘" in decisions[1]
 
@@ -605,10 +605,28 @@ def test_team_reuses_private_agents_and_keeps_messages_in_workspace(tmp_path, mo
 
     team = log("teams/launch")
     friend = log("agents/design")
-    assert "群内设计稿" in team and "群内汇总" in team
+    assert "群内设计稿" in team and "群内汇总" not in team
     assert "个人回复" not in team and "单独委派设计" not in team
     assert "单独委派设计" in friend and friend.count("个人回复") == 2
     assert "群内" not in friend and "群内" not in log("assistant")
+
+
+def test_controlled_group_can_request_summary_on_finish(tmp_path, monkeypatch):
+    async def respond(self, agent, history, scope=None):
+        if agent["id"] == "design":
+            return "设计稿已经完成，正在等确认。"
+        if "汇报本轮" in history[-1]["text"]:
+            return "待确认设计稿。"
+        if history[-2]["text"].startswith("设计稿"):
+            return '{"action":"finish","needs_summary":true}'
+        return '{"action":"delegate","agent_id":"design"}'
+
+    monkeypatch.setattr("futurework.model.AgentRuntime.respond", respond)
+    client = TestClient(create_app(sample_home(tmp_path / "home")))
+    assert send(client, "launch", "请小绘更新进度，小未总结待办").status_code == 202
+    messages = client.get("/api/v1/conversations/launch/messages").json()
+    assert [item["speaker"] for item in messages] == ["你", "小绘", "小未"]
+    assert messages[-1]["text"] == "待确认设计稿。"
 
 
 def test_controlled_group_maps_history_from_each_speakers_perspective(tmp_path, monkeypatch):
@@ -630,15 +648,15 @@ def test_controlled_group_maps_history_from_each_speakers_perspective(tmp_path, 
     client = TestClient(create_app(sample_home(tmp_path / "home")))
     for query in ("介绍能力", "可以提取视频文字吗"):
         assert send(client, "launch", query).status_code == 202
-    assert len(requests) == 8
-    member = requests[5]
-    assert member[-1]["content"].startswith("小未：请小绘接着处理")
+    assert len(requests) == 6
+    member = requests[4]
+    assert member[-1]["content"].endswith("可以提取视频文字吗")
     assert member[-1]["role"] == "user"
     assert [m["content"] for m in member if m["role"] == "assistant"] == ["小绘：设计答复"]
-    controller = requests[6]
+    controller = requests[5]
     assert controller[-2]["content"] == "小绘：设计答复"
     assert controller[-2]["role"] == "user"
-    assert controller[-3]["role"] == "assistant"
+    assert controller[-3]["role"] == "user"
 
 
 def test_edit_group_settings_preserves_conversation(tmp_path):

@@ -10,6 +10,12 @@ from futurework.runtime.task_factory import Task
 from futurework.runtime.team_context import TeamContext
 
 
+SUMMARY_RULE = (
+    "用户能直接看到所有成员回复。默认无需总结，包括成员已说明需要用户补充什么的情况。"
+    "仅当用户明确要求总结、需要整合多方结论、指出分歧或补充尚未说明的重要阻塞时才总结。"
+)
+
+
 class ControlledRuntime:
     """Let the controller choose one available member at a time."""
 
@@ -18,11 +24,12 @@ class ControlledRuntime:
         self.members = members
         self.controller = controller
 
-    async def next_member(self, active: list[Agent], text: str, history: list[dict]) -> Agent | None:
+    async def next_member(self, active: list[Agent], text: str, history: list[dict]) -> tuple[Agent | None, bool]:
         roster = "；".join(f"{member.id}={member.name}（{member.role}）" for member in active)
         prompt = (f"你正在主持本群协作。原始任务：{text}\n可继续指派：{roster}\n"
                   '阅读最新群聊记录，决定下一步。只返回 JSON：'
-                  '{"action":"delegate","agent_id":"候选ID"} 或 {"action":"finish"}。'
+                  '{"action":"delegate","agent_id":"候选ID"} 或 {"action":"finish","needs_summary":false}。'
+                  f'{SUMMARY_RULE}需要总结时将 needs_summary 设为 true。'
                   '每次只指派一位成员；成员完成后你会再次决策。')
         answer = await self.controller.run(history + [{"from": "me", "text": prompt}], self.context.scope)
         try:
@@ -30,7 +37,7 @@ class ControlledRuntime:
         except (ValueError, TypeError) as error:
             raise ValueError("controller returned invalid JSON") from error
         if decision.get("action") == "finish":
-            return None
+            return None, decision.get("needs_summary") is True
         member_id = decision.get("agent_id")
         if member_id is None and isinstance(decision.get("agent_ids"), list):
             member_id = next((item for item in decision["agent_ids"]
@@ -40,7 +47,7 @@ class ControlledRuntime:
         chosen = next((member for member in active if member.id == member_id), None)
         if chosen is None:
             raise ValueError("controller selected an unavailable member")
-        return chosen
+        return chosen, False
 
     async def run(self, task: Task) -> int:
         context = self.context
@@ -65,7 +72,7 @@ class ControlledRuntime:
                 stop = "no_candidates"
                 break
             try:
-                chosen = await retry_operation(
+                chosen, needs_summary = await retry_operation(
                     lambda: self.next_member(available, task.params.message, history),
                     context.retry)
             except (RuntimeError, httpx.HTTPError, KeyError, IndexError, ValueError) as error:
@@ -78,27 +85,32 @@ class ControlledRuntime:
             trace.record("group_route", response={"chosen": chosen.id if chosen else None})
             if chosen is None:
                 stop = "no_selection"
+                if completed and not needs_summary:
+                    return completed
                 if not attempted:
                     roster = "；".join(f"{m.name}（{m.role}）" for m in available)
                     direct_prompt = (
-                        f"本群可用成员及职责：{roster}。本轮未指派成员。"
+                        f"本群可用成员及职责：{roster}。无需介绍调度过程。"
                         "请直接回答用户的问题，不要输出调度 JSON，也不要声称已执行任务。"
                         f"用户问题：{task.params.message}")
                 break
             attempted.add(chosen.id)
-            context.post(self.controller, f"请{chosen.name}接着处理：{task.params.message}")
             if await context.member_turn(chosen):
                 completed += 1
             calls += 1
         if not completed and direct_prompt is None:
             raise RuntimeError("no team member completed a reply")
         history = context.history()
-        prompt = direct_prompt or "请向用户汇报本轮群聊的处理结果、未完成事项和下一步。仅依据群内实际回复。"
+        prompt = direct_prompt or (
+            f"原始任务：{task.params.message}\n{SUMMARY_RULE}"
+            "无需总结时只返回 NO_SUMMARY。否则请简短汇报本轮结果，仅依据实际回复，"
+            "只写需要补充的内容，不介绍路由、分工或自己的名字。")
         trace.begin("summary", self.controller.name)
         trace.record("group_summary", request={"completed": completed, "calls_before_summary": calls,
                                               "stop_reason": stop})
         summary = await retry_operation(
             lambda: self.controller.run(history + [{"from": "me", "text": prompt}], context.scope),
             context.retry)
-        context.post(self.controller, summary)
+        if direct_prompt or summary.strip() != "NO_SUMMARY":
+            context.post(self.controller, summary)
         return completed
