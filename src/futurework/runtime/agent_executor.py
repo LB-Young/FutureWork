@@ -20,8 +20,18 @@ from futurework.runtime.run_spec import AgentRun
 from futurework.runtime.tool_dispatch import ToolRegistry
 from futurework.runtime.tool_execution import ToolCall, ToolExecutionLayer
 from futurework.runtime.errors import ExternalAgentFailure, UncertainOutcomeError, explain_external_failure, retry_operation
-from futurework.kinds import ASSISTANT
-from futurework.kinds import FRIEND
+from futurework.kinds import ASSISTANT, FRIEND, TEAM
+
+
+def _history_role(run: AgentRun, item: dict) -> str:
+    """Only the current speaker's own group replies are assistant turns."""
+    if item["from"] in {"me", "delegate"}:
+        return "user"
+    if run.scope.kind == TEAM:
+        # Persisted group messages identify their speaker by display name.
+        if item.get("sender_kind") != "agent" or item.get("speaker") != run.name:
+            return "user"
+    return "assistant"
 
 
 @dataclass(frozen=True)
@@ -261,7 +271,7 @@ class AgentRuntime:
             system += ("\n委派返回 completed 只表示收到回复。核对实际交付结果和失败原因，"
                        "能自行处理的技术问题继续协调解决，不要求用户排查工具参数或选择内部修复路线。")
         messages = [{"role": "system", "content": system, "message_id": str(uuid4())}]
-        messages.extend({"role": "user" if item["from"] in {"me", "delegate"} else "assistant",
+        messages.extend({"role": _history_role(run, item),
                          **({key: item.get(key) for key in ("source_start_message_id", "source_end_message_id")}
                             if item.get("sender_kind") == "compaction" else {}),
                          "source_id": str(item.get("id", "")), "message_id": str(item.get("id") or uuid4()),

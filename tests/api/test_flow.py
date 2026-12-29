@@ -609,3 +609,33 @@ def test_team_reuses_private_agents_and_keeps_messages_in_workspace(tmp_path, mo
     assert "个人回复" not in team and "单独委派设计" not in team
     assert "单独委派设计" in friend and friend.count("个人回复") == 2
     assert "群内" not in friend and "群内" not in log("assistant")
+
+
+def test_controlled_group_maps_history_from_each_speakers_perspective(tmp_path, monkeypatch):
+    requests = []
+
+    async def generate(self, request):
+        messages = request.messages[1:]
+        requests.append(messages)
+        last = messages[-1]["content"]
+        if "只返回 JSON" in last:
+            if messages[-2]["content"] == "小绘：设计答复":
+                return ModelResult('{"action":"finish"}')
+            return ModelResult('{"action":"delegate","agent_id":"design"}')
+        if "汇报本轮" in last:
+            return ModelResult("小未总结")
+        return ModelResult("设计答复")
+
+    monkeypatch.setattr(ModelGateway, "generate", generate)
+    client = TestClient(create_app(sample_home(tmp_path / "home")))
+    for query in ("介绍能力", "可以提取视频文字吗"):
+        assert send(client, "launch", query).status_code == 202
+    assert len(requests) == 8
+    member = requests[5]
+    assert member[-1]["content"].startswith("小未：请小绘接着处理")
+    assert member[-1]["role"] == "user"
+    assert [m["content"] for m in member if m["role"] == "assistant"] == ["小绘：设计答复"]
+    controller = requests[6]
+    assert controller[-2]["content"] == "小绘：设计答复"
+    assert controller[-2]["role"] == "user"
+    assert controller[-3]["role"] == "assistant"
