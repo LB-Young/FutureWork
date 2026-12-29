@@ -639,3 +639,21 @@ def test_controlled_group_maps_history_from_each_speakers_perspective(tmp_path, 
     assert controller[-2]["content"] == "小绘：设计答复"
     assert controller[-2]["role"] == "user"
     assert controller[-3]["role"] == "assistant"
+
+
+def test_edit_group_settings_preserves_conversation(tmp_path):
+    app = create_app(sample_home(tmp_path / "home"))
+    client = TestClient(app)
+    group = client.post("/api/v1/groups", json={"name": "媒体群", "member_ids": ["write", "design"]}).json()
+    group_id = group["id"]
+    with app.state.database.transaction() as connection:
+        app.state.task_runtime.team.message_service.insert(connection, group_id, "agent", "小未", "原有消息")
+    path = f"/api/v1/groups/{group_id}"
+    settings = {"name": "设计群", "member_ids": ["design"], "mode": "swarm"}
+    assert client.put(path, json=settings).status_code == 200
+    updated = next(g for g in client.get("/api/v1/bootstrap").json()["groups"] if g["id"] == group_id)
+    assert (updated["name"], updated["members"], updated["mode"]) == ("设计群", ["design"], "swarm")
+    assert app.state.database.messages(group_id, 10)[0]["text"] == "原有消息"
+    assert client.put(path, json={**settings, "member_ids": []}).status_code == 422
+    assert client.put(path, json={**settings, "mode": "invalid"}).status_code == 422
+    assert app.state.database.group(group_id)["mode"] == "swarm"

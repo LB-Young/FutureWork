@@ -98,6 +98,10 @@ class GroupInput(BaseModel):
     mode: str = CONTROLLED
 
 
+class GroupSettingsInput(GroupInput):
+    mode: str = Field(...)
+
+
 class ReadInput(BaseModel):
     message_id: str
 
@@ -400,6 +404,10 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
     def create_group(body: GroupInput):
         return group_service.create(body.name, body.member_ids, body.mode)
 
+    @app.put("/api/v1/groups/{group_id}")
+    def update_group(group_id: str, body: GroupSettingsInput):
+        return group_service.update(group_id, body.model_dump())
+
     @app.get("/api/v1/conversations/{conversation_id}/messages")
     def messages(conversation_id: str, view: Literal["latest", "all", "stages"] | None = None):
         """Keep the bounded API default, with explicit full-history views for the chat UI."""
@@ -558,11 +566,16 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             sequence = max(0, after)
             idle = 0.0
             previous = None
+            previous_speakers = None
             while not await request.is_disconnected():
                 active = sorted(agent_runtime.active)
                 if active != previous:
                     previous = active
                     yield f"event: activity.snapshot\ndata: {json.dumps(active)}\n\n"
+                speakers = task_runtime.team.active_speakers()
+                if speakers != previous_speakers:
+                    previous_speakers = speakers
+                    yield f"event: group.speakers\ndata: {json.dumps(speakers)}\n\n"
                 found = database.events_after(sequence, config["server"]["event_batch_size"])
                 for event in found:
                     sequence = event["sequence"]

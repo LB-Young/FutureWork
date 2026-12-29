@@ -19,12 +19,21 @@ class TeamRuntime:
         self.database = database
         self.message_service = message_service
         self.config = config
+        self._active_traces: set[TeamTrace] = set()
+
+    def active_speakers(self) -> dict[str, list[str]]:
+        speakers: dict[str, set[str]] = {}
+        for trace in self._active_traces:
+            if trace.speaker:
+                speakers.setdefault(trace.scope.id, set()).add(trace.speaker)
+        return {group: sorted(names) for group, names in speakers.items()}
 
     async def run(self, task: Task) -> int:
         """Dispatch a normalized task to its mode-specific runtime."""
         params = task.params
         trace = TeamTrace(task, self.store)
         token = active_team.set(trace)
+        self._active_traces.add(trace)
         try:
             trace.record("group_start", group_name=params.target.name, mode=params.target.record["mode"],
                          query=params.message, request=task.input_message, source=params.source,
@@ -52,4 +61,5 @@ class TeamRuntime:
             trace.record("group_error", error_type=type(error).__name__, error=str(error))
             raise
         finally:
+            self._active_traces.discard(trace)
             active_team.reset(token)

@@ -14,6 +14,7 @@ def run_swarm(tmp_path, monkeypatch, answers, query="@小绘 做设计", **limit
     turns = []
 
     async def respond(self, history, scope):
+        assert app.state.task_runtime.team.active_speakers() == {"ideas": [self.name]}
         turns.append((self.id, history))
         answer = answers[len(turns) - 1]
         if isinstance(answer, Exception):
@@ -26,6 +27,7 @@ def run_swarm(tmp_path, monkeypatch, answers, query="@小绘 做设计", **limit
     assert response.status_code == 202
     messages = app.state.database.messages("ideas", 100)
     assert not any("执行失败" in m["text"] for m in messages)
+    assert app.state.task_runtime.team.active_speakers() == {}
     return turns, messages[1:]
 
 

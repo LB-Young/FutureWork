@@ -73,6 +73,18 @@ const itemById = (id) => [...agents, ...groups].find((item) => item.id === id);
 const avatar = (item, className = '') => `<span class="avatar ${className}" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</span>`;
 
 let running = new Set();
+let groupSpeakers = {};
+
+function updateGroupSpeaker() {
+  const node = $('#chatTitle .group-speaker');
+  if (!node) return;
+  const names = running.has(selected) ? groupSpeakers[selected] : null;
+  const label = Array.isArray(names) ? names.join('、') : '';
+  if (node.textContent !== label) {
+    node.textContent = label;
+    node.title = label;
+  }
+}
 let activityKnown = false;
 let snapshotRequest = 0;
 const sending = new Map();
@@ -101,6 +113,7 @@ function updateStatuses() {
       node.textContent = stateNames[state];
     }
   });
+  updateGroupSpeaker();
   const ids = ['assistant', ...agents.map(a => a.id), ...groups.map(g => g.id)];
   const states = ids.map(runState);
   const busy = states.filter(s => s === 'running' || s === 'sending').length;
@@ -259,7 +272,16 @@ function renderChat() {
   $('#chatAvatar').outerHTML = assistant ? '<div class="avatar assistant-avatar" id="chatAvatar">✦</div>' : `<div class="avatar" id="chatAvatar" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</div>`;
   $('#chatTitle').innerHTML = assistant ? `${escapeHtml(bootstrap.ui.assistant_name)} <span class="assistant-label">${escapeHtml(bootstrap.ui.assistant_role)}</span>` : `${escapeHtml(item.name)} <span class="assistant-label">${agents.includes(item) ? 'Agent 好友' : '协作群聊'}</span>`;
   $('#chatTitle').insertAdjacentHTML('beforeend', statusLabel(selected));
-  $('#chatTitle [data-run]').setAttribute('role', 'status');
+  const more = $('#chatMore');
+  more.title = groups.includes(item) ? '群聊设置' : '查看模型模式';
+  more.setAttribute('aria-label', more.title);
+  more.classList.toggle('group-settings', groups.includes(item));
+  const status = $('#chatTitle [data-run]');
+  status.setAttribute('role', 'status');
+  if (groups.includes(item)) {
+    status.insertAdjacentHTML('afterend', '<span class="group-speaker" role="status"></span>');
+    updateGroupSpeaker();
+  }
   $('#chatSubtitle').textContent = `${assistant ? '在线 · 随时为你协调团队' : item.role}${bootstrap.model_provider === 'mock' ? ' · 本地演示模式' : ''}`;
   $('#agentSettings').hidden = !assistant && !agents.includes(item);
   $('#messageInput').placeholder = assistant ? `给${bootstrap.ui.assistant_name}发消息，或安排一个任务…` : `给${item.name}发消息…`;
@@ -763,17 +785,26 @@ async function createAgent() {
   } catch (error) { showToast(error.message); }
 }
 
-async function createGroup() {
+async function saveGroup() {
+  const current = editingGroup;
   const name = $('#newGroupName').value.trim();
-  const memberIds = [...document.querySelectorAll('[data-group-member]:checked')].map((input) => input.dataset.groupMember);
-  if (!name || !memberIds.length) return showToast('请填写群聊名称并选择成员');
+  const checked = [...document.querySelectorAll('[data-group-member]:checked')].map(input => input.dataset.groupMember);
+  if (!name || !checked.length) return showToast('请填写群聊名称并选择成员');
+  const previous = current?.members ?? [];
+  const memberIds = [...previous.filter(id => checked.includes(id)), ...checked.filter(id => !previous.includes(id))];
+  const button = $('#confirmGroupCreate');
+  button.disabled = true;
   try {
-    const group = await api('/groups', { method: 'POST', body: JSON.stringify({ name, member_ids: memberIds, mode: $('#groupMode').value }) });
+    const group = await api(current ? '/groups/' + encodeURIComponent(current.id) : '/groups', {
+      method: current ? 'PUT' : 'POST',
+      body: JSON.stringify({ name, member_ids: memberIds, mode: $('#groupMode').value })
+    });
     closeOverlays();
-    $('#newGroupName').value = '';
-    await selectConversation(group.id);
-    showToast(`${group.name}已创建`);
+    if (current) await refresh();
+    else await selectConversation(group.id);
+    showToast(current ? '群聊设置已保存' : `${group.name}已创建`);
   } catch (error) { showToast(error.message); }
+  finally { button.disabled = false; }
 }
 
 async function decideApproval(approvalId, decision) {
@@ -813,17 +844,23 @@ function connectEvents() {
   eventSource?.close();
   eventSource = new EventSource(`${clientConfig.apiBase}/events?after=${lastSequence}`);
   eventSource.addEventListener('activity.snapshot', (event) => applySnapshot(JSON.parse(event.data)));
+  eventSource.addEventListener('group.speakers', (event) => {
+    groupSpeakers = JSON.parse(event.data);
+    updateGroupSpeaker();
+  });
   const onEvent = (event) => {
     if (event.type.startsWith('approval.')) void refreshApprovals();
     lastSequence = Math.max(lastSequence, Number(event.lastEventId) || 0);
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => refresh().catch((error) => showToast(error.message)), clientConfig.eventRefreshMs);
   };
-  for (const eventName of ['context.compacted', 'message.created', 'agent.created', 'agent.updated', 'group.created', 'approval.created', 'approval.resolved', 'task.updated', 'inbox.updated']) {
+  for (const eventName of ['context.compacted', 'message.created', 'agent.created', 'agent.updated', 'group.created', 'group.updated', 'approval.created', 'approval.resolved', 'task.updated', 'inbox.updated']) {
     eventSource.addEventListener(eventName, onEvent);
   }
   eventSource.onerror = () => {
     eventSource.close();
+    groupSpeakers = {};
+    updateGroupSpeaker();
     reconnectTimer = setTimeout(connectEvents, clientConfig.eventReconnectMs);
   };
 }
@@ -961,17 +998,34 @@ $('#closeDrawer').addEventListener('click', closeOverlays);
 $('#overlay').addEventListener('click', closeOverlays);
 $('#saveSettings').addEventListener('click', saveSettings);
 $('#newAgentButton').addEventListener('click', () => { renderNewAgentCapabilities(); $('#createModal').hidden = false; $('#newAgentName').focus(); });
-$('#newGroupButton').addEventListener('click', () => {
-  $('#groupMemberList').innerHTML = agents.map((agent) => `<label class="setting-row"><span><strong>${escapeHtml(agent.name)}</strong><small>${escapeHtml(agent.role)}</small></span><input type="checkbox" data-group-member="${agent.id}"/><span class="switch"></span></label>`).join('');
+let editingGroup = null;
+
+function updateModeHint() {
+  $('#groupModeHint').textContent = $('#groupMode').value === 'swarm'
+    ? '群成员自主参与、协作和交接任务。'
+    : '小未负责协调、分配任务和汇总结果。';
+}
+
+function openGroupModal(group = null) {
+  editingGroup = group;
+  $('#groupModalTitle').textContent = group ? '群聊设置' : '创建协作群聊';
+  $('#confirmGroupCreate').textContent = group ? '保存修改' : '创建群聊';
+  $('#newGroupName').value = group?.name ?? '';
+  $('#groupMode').value = group?.mode ?? 'controlled';
+  updateModeHint();
+  $('#groupMemberList').innerHTML = agents.map((agent) => `<label class="setting-row"><span><strong>${escapeHtml(agent.name)}</strong><small>${escapeHtml(agent.role)}</small></span><input type="checkbox" data-group-member="${escapeHtml(agent.id)}" ${group?.members.includes(agent.id) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
   $('#groupModal').hidden = false;
   $('#newGroupName').focus();
-});
+}
+
+$('#groupMode').addEventListener('change', updateModeHint);
+$('#newGroupButton').addEventListener('click', () => openGroupModal());
 $('#closeModal').addEventListener('click', closeOverlays);
 $('#cancelCreate').addEventListener('click', closeOverlays);
 $('#confirmCreate').addEventListener('click', createAgent);
 $('#closeGroupModal').addEventListener('click', closeOverlays);
 $('#cancelGroupCreate').addEventListener('click', closeOverlays);
-$('#confirmGroupCreate').addEventListener('click', createGroup);
+$('#confirmGroupCreate').addEventListener('click', saveGroup);
 $('#createModal').addEventListener('click', (event) => { if (event.target.id === 'createModal') closeOverlays(); });
 $('#groupModal').addEventListener('click', (event) => { if (event.target.id === 'groupModal') closeOverlays(); });
 document.addEventListener('keydown', (event) => {
@@ -987,7 +1041,11 @@ $('#searchButton').addEventListener('click', () => {
   if (found) selectConversation(found.id); else showToast('没有找到相关对话');
 });
 
-$('#chatMore').addEventListener('click', () => showToast(`当前模型模式：${bootstrap.model_provider}`));
+$('#chatMore').addEventListener('click', () => {
+  const group = groups.find(item => item.id === selected);
+  if (group) openGroupModal(group);
+  else showToast(`当前模型模式：${bootstrap.model_provider}`);
+});
 
 (async () => {
   try {
