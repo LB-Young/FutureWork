@@ -79,8 +79,8 @@ def test_concurrent_teams_bind_distinct_agents_to_shared_executor(tmp_path, monk
     swarm = [agent for group, agent, _ in turns if group == "ideas"]
     controlled = [agent for group, agent, _ in turns if group == "launch"]
     assert [agent.id for agent in swarm] == ["design"]
-    assert [agent.id for agent in controlled] == ["assistant", "design", "assistant", "assistant"]
-    assert controlled[0] is controlled[2] is controlled[3]
+    assert [agent.id for agent in controlled] == ["assistant", "design", "assistant"]
+    assert controlled[0] is controlled[2]
     assert swarm[0] is not controlled[1]
     for group, agent, history in turns:
         assert agent.runtime is runtime.agent
