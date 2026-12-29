@@ -11,6 +11,7 @@ from futurework.extension_system.skill_loader import load_skills
 from futurework.contexts.store import MemoryStore
 from futurework.contexts.compactor import ContextCompactor
 from futurework.contexts.types import ScopeKey
+from futurework.runtime.agent import Agent
 from futurework.abilities.tools.management import UserProfile
 from futurework.integrations.model_gateway.adapters.base import ModelOutputTruncated
 from futurework.integrations.model_gateway.gateway import ModelGateway
@@ -69,10 +70,7 @@ class AgentRuntime:
     async def handle_conversation(self, task, database, message_service) -> AgentResponse:
         """Own the entire personal assistant or friend turn after task routing."""
         if task.params.target.kind == ASSISTANT:
-            definition = self.config["assistant"]
-            agent = {"id": ASSISTANT, "name": definition["name"], "role": definition["role"],
-                     "model": definition["model"]["id"], "tools": definition.get("tools", []),
-                     "approval": definition.get("approval", True)}
+            agent = self.agent_service.assistant()
             scope = ScopeKey(ASSISTANT, ASSISTANT)
         elif task.params.target.kind == FRIEND:
             agent = task.params.target.record
@@ -81,7 +79,7 @@ class AgentRuntime:
             raise ValueError("AgentRuntime requires an Agent conversation")
         history = database.context_messages(scope,
                                             self.config["server"]["message_history_limit"])
-        response = await self.respond_with_result(agent, history, scope)
+        response = await Agent(agent, self).run_with_result(history, scope)
         with database.transaction() as connection:
             message_service.insert(connection, task.params.conversation_id, "agent",
                                    agent["name"], response.text, task_id=response.task_id)
@@ -270,7 +268,11 @@ class AgentRuntime:
                          "content": f"{item.get('speaker', run.name)}：{item['text']}" if item["from"] != "me" else item["text"]}
                         for item in run.history)
         grants = run.tools
-        if run.agent_id == ASSISTANT and run.scope.kind == ASSISTANT:
+        if run.agent_id == ASSISTANT and run.scope.kind != ASSISTANT:
+            # Match the personal-conversation checks enforced by ToolRegistry.
+            grants = tuple(name for name in grants if name not in {
+                "delegate_task", "manage_running_tasks", "find_friends_and_teams", "manage_friend", "manage_team"})
+        elif run.agent_id == ASSISTANT:
             if self.delegation_service is None:
                 grants = tuple(name for name in grants if name != "delegate_task")
             if self.agent_service is None:

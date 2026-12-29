@@ -569,3 +569,43 @@ def test_controlled_group_can_answer_without_delegation(tmp_path, monkeypatch):
     assert messages[-1]["text"] == "小绘负责设计，言言负责写作。"
     assert len(prompts) == 2
     assert all(word in prompts[-1] for word in ("小绘", "言言", "这个团队能干嘛"))
+
+
+def test_team_reuses_private_agents_and_keeps_messages_in_workspace(tmp_path, monkeypatch):
+    home = sample_home(tmp_path / "home")
+    app = create_app(home)
+    client = TestClient(app)
+    profiles = {}
+
+    async def respond(self, agent, history, scope):
+        if scope.kind != "group":
+            profiles[agent["id"]] = agent
+            return AgentResponse("个人回复")
+        assert scope.id == "launch"
+        assert agent == {k: v for k, v in profiles[agent["id"]].items() if k != "kind"}
+        assert all("个人回复" not in item["text"] for item in history)
+        if agent["id"] == "design":
+            return AgentResponse("群内设计稿")
+        if "汇报本轮" in history[-1]["text"]:
+            return AgentResponse("群内汇总")
+        if any(item["text"] == "群内设计稿" for item in history):
+            return AgentResponse('{"action":"finish"}')
+        return AgentResponse('{"action":"delegate","agent_id":"design"}')
+
+    monkeypatch.setattr("futurework.model.AgentRuntime.respond_with_result", respond)
+    for target in ("assistant", "design", "launch"):
+        assert send(client, target, "开始处理").status_code == 202
+    assert "delegate_task" in profiles["assistant"]["tools"]
+    service = app.state.task_runtime.agent.delegation_service
+    result = asyncio.run(service.execute("单独委派设计", "agent", "design"))
+    assert json.loads(result)["status"] == "completed"
+
+    def log(directory):
+        return (home / "memory" / directory / "messages.jsonl").read_text(encoding="utf-8")
+
+    team = log("teams/launch")
+    friend = log("agents/design")
+    assert "群内设计稿" in team and "群内汇总" in team
+    assert "个人回复" not in team and "单独委派设计" not in team
+    assert "单独委派设计" in friend and friend.count("个人回复") == 2
+    assert "群内" not in friend and "群内" not in log("assistant")

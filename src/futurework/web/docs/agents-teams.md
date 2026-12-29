@@ -59,4 +59,12 @@ agent_id = "assistant"
 
 生成的 Tool 是 `~/.FutureWork/abilities/tools/<ID>/manifest.toml` 加 `handler.py`，脚本须以说明文档字符串开头，提供 `run(args, config)` 并返回字符串；每次执行在独立子进程中进行，受好友授权、入参校验、超时与审批控制。MCP 位于 `abilities/mcp/<ID>/manifest.toml`，创建时要通过实际连接与工具列表检查；Workflow 位于 `abilities/workflows/<ID>/workflow.toml`，必须引用现有活跃好友并通过工作流结构校验。未审批的代码或配置不会写入目录，已有同名能力不会被覆盖。模型生成的 Tool 脚本只做语法和入口校验；依赖、业务正确性仍需在实际使用时验证。
 
-好友私聊、群聊和小未私聊分别使用独立历史。关于任务状态、终止和审批，参阅[任务、工具与审批](/docs/guide/tools-approvals)；运行时对象与执行链见[运行架构](/docs/guide/architecture)。
+群聊是已有好友共同使用的任务空间。中控沿用个人助理小未的身份、模型、工具配置和审批设置。群内指派由中控循环处理，管理好友、管理群聊和跨会话委派等私聊专属工具仍只在小未私聊中可用。
+
+消息按所在会话保存，以下路径相对于 `~/.FutureWork/`。
+
+- 群内指派、成员回复和中控汇总都写入 `memory/teams/<群 ID>/messages.jsonl`。
+- 好友私聊、由小未直接委派给该好友的任务及其回复写入 `memory/agents/<好友 ID>/messages.jsonl`。
+- 小未私聊中的用户请求、委派进度和结果汇报写入 `memory/assistant/messages.jsonl`。
+
+关于任务状态、终止和审批，参阅[任务、工具与审批](/docs/guide/tools-approvals)；运行时对象与执行链见[运行架构](/docs/guide/architecture)。

@@ -3,6 +3,8 @@
 import asyncio
 
 from futurework.contexts.team_trace import TeamTrace, active_team
+from futurework.runtime.agent import Agent
+from futurework.runtime.team_context import TeamContext
 from futurework.runtime.group_controlled import ControlledRuntime
 from futurework.runtime.group_swarm import SwarmRuntime
 from futurework.runtime.task_factory import Task, TaskKind
@@ -14,8 +16,9 @@ class TeamRuntime:
     def __init__(self, database, config: dict, message_service, agent_runtime) -> None:
         self.agent_runtime = agent_runtime
         self.store = agent_runtime.memory_store if config["trace"]["enabled"] else None
-        self.swarm = SwarmRuntime(database, config, message_service, agent_runtime)
-        self.controlled = ControlledRuntime(database, config, message_service, agent_runtime)
+        self.database = database
+        self.message_service = message_service
+        self.config = config
 
     async def run(self, task: Task) -> int:
         """Dispatch a normalized task to its mode-specific runtime."""
@@ -27,8 +30,21 @@ class TeamRuntime:
                          query=params.message, request=task.input_message, source=params.source,
                          members=params.target.record["members"])
             with self.agent_runtime.track_activity(params.conversation_id):
-                runtime = {TaskKind.GROUP_SWARM: self.swarm, TaskKind.GROUP_CONTROLLED: self.controlled}[task.kind]
-                completed = await runtime.run(task, trace)
+                context = TeamContext(self.database, self.message_service, self.config, trace)
+                members = []
+                for member_id in params.target.record["members"]:
+                    definition = self.database.agent(member_id)
+                    if definition and definition["status"] == "active":
+                        members.append(Agent(definition, self.agent_runtime))
+
+                if task.kind == TaskKind.GROUP_CONTROLLED:
+                    controller = Agent(self.agent_runtime.agent_service.assistant(), self.agent_runtime)
+                    runtime = ControlledRuntime(context, members, controller)
+                elif task.kind == TaskKind.GROUP_SWARM:
+                    runtime = SwarmRuntime(context, members)
+                else:
+                    raise ValueError("TeamRuntime requires a group task")
+                completed = await runtime.run(task)
             trace.begin("result", "")
             trace.record("group_end", response={"completed": completed, "failed": trace.failures})
             return completed

@@ -6,7 +6,12 @@
 
 Web、App、CLI 和 API 把请求封装为 `RunParams`，再由 `TaskFactory` 根据会话目标生成 `agent_chat`、`group_swarm` 或 `group_controlled` Task。工厂不调用模型，也不写数据库。`TaskRuntime` 负责消息幂等、用户消息持久化、运行时路由和任务级错误处理；具体的模型与工具循环在 `AgentRuntime` 或群模式 Runtime 中执行。
 
-小未和其他原生好友共享 AgentRuntime。小未在个人私聊中决定调用 `delegate_task` 时，工具执行层才创建持久分派任务。`TeamRuntime` 把群任务分发到 Swarm 或 Controlled 模式；Controlled 模式的小未会在成员回复后继续决策，直到结束。
+小未和好友通过 `Agent` 对象调用共享的 `AgentRuntime`，会话历史由调用方传入。小未在个人私聊中决定调用 `delegate_task` 时，工具执行层才创建持久分派任务。
+
+每次收到群任务，`TeamRuntime.run()` 按群成员顺序加载活跃好友，创建本次任务的 `Agent` 对象和 `TeamContext`，只初始化当前模式的执行器。上下文负责读取群历史、写入群消息、记录执行过程和提供回复上限。每位成员发言前都会读取最新群历史。
+
+- `SwarmRuntime` 按成员顺序让被 @ 的活跃好友各回复一次。没有匹配的好友时，从活跃成员中按人数上限选择。
+- `ControlledRuntime` 额外接收小未作为中控。同一次任务的选人、再次决策和汇总共用这个对象。
 
 ## 对象与依赖
 

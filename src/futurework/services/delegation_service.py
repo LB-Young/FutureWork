@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from futurework.algorithm import TaskPlanner
 from futurework.contexts.types import ScopeKey
+from futurework.runtime.agent import Agent
 from futurework.database import decode_agent, utc_now
 from futurework.runtime.run_params import RunParams
 from futurework.runtime.task_factory import TaskFactory
@@ -118,8 +119,8 @@ class DelegationService:
                     connection, agent["id"], "delegate", self.config["ui"]["assistant_name"],
                     prompt, task_id=task_id)
             try:
-                answer = await self.agent_runtime.respond(
-                    agent, [{**assignment, "from": "delegate"}], ScopeKey(FRIEND, agent["id"]))
+                answer = await Agent(agent, self.agent_runtime).run(
+                    [{**assignment, "from": "delegate"}], ScopeKey(FRIEND, agent["id"]))
             except asyncio.CancelledError:
                 with self.database.transaction() as connection:
                     connection.execute("UPDATE task_steps SET status='cancelled' WHERE id=? AND status='running'", (step_id,))
