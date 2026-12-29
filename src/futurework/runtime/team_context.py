@@ -29,14 +29,26 @@ class TeamContext:
             posted = self.message_service.insert(connection, self.scope.id, "agent", agent.name, text)
         self.trace.posted(posted, failed)
 
-    async def member_turn(self, member: Agent) -> bool:
+    def notice(self, text: str) -> None:
+        with self.database.transaction() as connection:
+            posted = self.message_service.insert(connection, self.scope.id, "system", "系统", text)
+        self.trace.posted(posted)
+
+    async def ask_member(self, member: Agent, prompt: str = "") -> str | None:
         """Refresh history between speakers and keep it stable across retries."""
         history = self.history()
+        if prompt:
+            history = [*history, {"from": "me", "text": prompt}]
         self.trace.begin("member", member.name)
         try:
-            answer = await retry_operation(lambda: member.run(history, self.scope), self.retry)
+            return await retry_operation(lambda: member.run(history, self.scope), self.retry)
         except (RuntimeError, httpx.HTTPError, KeyError, IndexError, ValueError) as error:
             self.post(member, f"模型暂时不可用：{type(error).__name__}。请检查配置后重试。", failed=True)
+            return None
+
+    async def member_turn(self, member: Agent) -> bool:
+        answer = await self.ask_member(member)
+        if answer is None:
             return False
         self.post(member, answer)
         return True
