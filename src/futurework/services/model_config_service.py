@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import tomlkit
 
 from futurework.environment import NAME, ensure_environment_file, load_environment
+from futurework.integrations.model_gateway import jev
 from futurework.integrations.model_gateway.types import output_token_limit
 from futurework.integrations.model_gateway.credentials import api_key
 
@@ -57,6 +58,12 @@ class ModelConfigService:
                             "supports_tools": item.get("supports_tools", True), "model_type": item.get("model_type", "text"),
                             "used_by": usage.get(alias, [])}
                            for alias, item in models.items()],
+                "jev": self.config["model"].get("jev") or {
+                    "url": os.getenv("FUTUREWORK_SWARM_DECISION_URL", jev.DEFAULT_URL),
+                    "model": os.getenv("FUTUREWORK_SWARM_MODEL", "tev1:0.8b")
+                             if not os.getenv("FUTUREWORK_SWARM_EMBED_URL") else "tev1:0.8b",
+                },
+                "embedding_active": bool(os.getenv("FUTUREWORK_SWARM_EMBED_URL") and not self.config["model"].get("jev")),
                 "default_model": self.config["model"]["default_model"],
                 "default_output_tokens": self.config["model"]["max_output_tokens"]}
 
@@ -167,6 +174,24 @@ class ModelConfigService:
             if discovery:
                 self.config["models"]["discovery"] = dict(discovery)
             self.config["model"]["available_models"] = list(self.config["models"]["models"])
+            return self.catalog()
+
+    def set_jev(self, model: str, url: str) -> dict:
+        model, url = model.strip(), url.strip().rstrip("/")
+        if not model or any(c.isspace() or not c.isprintable() for c in model):
+            raise ValueError("请填写有效的决策模型 ID")
+        endpoint = urlsplit(url)
+        if (endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {"localhost", "127.0.0.1", "::1"}
+                or endpoint.username is not None or endpoint.password is not None or endpoint.query
+                or endpoint.fragment or endpoint.path != "/v1/systemone" or endpoint.port == 0):
+            raise ValueError("请填写本机的 /v1/systemone 接口地址")
+        with self.lock:
+            path = self.home / "app.toml"
+            document = tomlkit.parse(path.read_text(encoding="utf-8"))
+            settings = {"model": model, "url": url}
+            document["model"]["jev"] = settings
+            self._replace(path, tomlkit.dumps(document))
+            self.config["model"]["jev"] = settings
             return self.catalog()
 
     def set_default(self, alias: str) -> dict:

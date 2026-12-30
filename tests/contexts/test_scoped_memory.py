@@ -26,6 +26,11 @@ def _records(path):
 
 
 def test_separate_jsonl_and_experience_survive_restart(tmp_path, monkeypatch):
+    async def equal_scores(query, members, settings=None):
+        return [0.5] * len(members)
+
+    monkeypatch.setattr("futurework.runtime.swarm_ranker._scores", equal_scores)
+
     async def reply(self, agent, history, scope=None):
         return f"{agent['name']} 已完成"
 

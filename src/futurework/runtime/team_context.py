@@ -8,7 +8,7 @@ from futurework.runtime.errors import retry_operation
 
 
 class TeamContext:
-    def __init__(self, database, message_service, config: dict, trace: TeamTrace):
+    def __init__(self, database, message_service, config: dict, trace: TeamTrace, *, swarm: bool):
         self.database = database
         self.message_service = message_service
         self.trace = trace
@@ -17,9 +17,9 @@ class TeamContext:
         self.retry = config["retry"]["team_retry"]
         settings = config["group_reply"].get(self.scope.id, {})
         defaults = config["runtime"]
-        self.max_rounds = settings.get("max_rounds", defaults["max_parallel_agents"])
+        self.max_rounds = settings.get("max_rounds", 100 if swarm else defaults["max_parallel_agents"])
         self.max_members = settings.get("max_responders_per_round", defaults["max_parallel_agents"])
-        self.max_calls = settings.get("max_total_model_calls", defaults["max_model_calls"])
+        self.max_calls = settings.get("max_total_model_calls", 200 if swarm else defaults["max_model_calls"])
 
     def history(self) -> list[dict]:
         return self.database.context_messages(self.scope, self.history_limit)

@@ -577,9 +577,36 @@ function fillModelForm() {
     ? `正在使用：${usedBy.join('、')}。请先更换模型，之后才能删除。` : '当前模型没有被使用，可以删除。';
 }
 
+function fillJevSettings() {
+  const { model, url } = modelCatalog.jev;
+  $('#jevModel').value = model;
+  $('#jevUrl').value = url;
+  const ids = new Set([model, 'tev1:0.8b']);
+  for (const item of modelCatalog.models) {
+    if (/^(ollama|lmstudio)/.test(item.provider) && /^(tev1|d[13]|clef|nimble|autotrust-jev|pplx-decider)/i.test(item.remote_id)) ids.add(item.remote_id);
+  }
+  $('#jevChoices').replaceChildren(...Array.from(ids, id => new Option(id, id)));
+  $('#jevStatus').textContent = modelCatalog.embedding_active
+    ? '当前使用向量排序。保存后将切换到 Jev 决策排序。' : `当前配置：${model}`;
+}
+
+async function saveJevSettings() {
+  const model = $('#jevModel').value.trim();
+  const url = $('#jevUrl').value.trim();
+  if (!model || !url) return showToast('请填写接口地址和决策模型 ID');
+  $('#saveJev').disabled = true;
+  try {
+    modelCatalog = await api('/models/jev', { method: 'PUT', body: JSON.stringify({ model, url }) });
+    fillJevSettings();
+    showToast('决策模型已保存，下次 Swarm 调度生效');
+  } catch (error) { showToast(error.message); }
+  finally { $('#saveJev').disabled = false; }
+}
+
 async function openSettingsPage() {
   try {
     modelCatalog = await api('/models/config');
+    fillJevSettings();
     renderModelManager();
     closeOverlays();
     $('#settingsPage').hidden = false;
@@ -1006,6 +1033,8 @@ $('#saveProvider').addEventListener('click', saveProviderSettings);
 $('#deleteProvider').addEventListener('click', deleteProviderSettings);
 $('#saveModel').addEventListener('click', saveModelSettings);
 $('#deleteModel').addEventListener('click', deleteModelSettings);
+$('#jevBack').addEventListener('click', closeSettingsPage);
+$('#saveJev').addEventListener('click', saveJevSettings);
 $('#setDefaultModel').addEventListener('click', setDefaultModelSettings);
 $('#closeModelModal').addEventListener('click', closeSettingsPage);
 $('#closeDrawer').addEventListener('click', closeOverlays);

@@ -89,6 +89,11 @@ class ModelConfigInput(BaseModel):
     model_type: str = "text"
 
 
+class JevModelInput(BaseModel):
+    model: str = Field(min_length=1, max_length=256)
+    url: str = Field(min_length=1, max_length=500)
+
+
 class DefaultModelInput(BaseModel):
     alias: str
 
@@ -338,6 +343,13 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             raise HTTPException(404, str(error.args[0])) from error
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
+
+    @app.put("/api/v1/models/jev")
+    def set_jev_model(body: JevModelInput):
+        try:
+            return model_service.set_jev(body.model, body.url)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @app.put("/api/v1/models/default")
     def set_default_model(body: DefaultModelInput):

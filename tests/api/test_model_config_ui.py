@@ -88,3 +88,35 @@ def test_only_unused_models_and_empty_providers_can_be_deleted(tmp_path):
         saved = tomllib.load(source)
     assert "temporary_model" not in saved["models"]
     assert "temporary_local" not in saved["providers"]
+
+
+def test_jev_live_settings_and_restart(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from tests.support import sample_home
+    from futurework.integrations.model_gateway import jev
+
+    home = sample_home(tmp_path / "home")
+    selected = {"model": "test-decision", "url": "http://127.0.0.1:1234/v1/systemone"}
+    calls = []
+
+    async def decide(**kwargs):
+        calls.append(kwargs)
+        return {"research": 0.1, "design": 0.2, "write": 0.7}
+
+    async def reply(self, history, scope):
+        return self.id
+
+    monkeypatch.setattr(jev, "choice_probabilities", decide)
+    monkeypatch.setattr("futurework.runtime.agent.Agent.run", reply)
+    monkeypatch.setenv("FUTUREWORK_SWARM_EMBED_URL", "http://localhost:9999")
+    with TestClient(create_app(home)) as client:
+        for invalid in [{"model": " "}, {"url": "https://example.com/v1/systemone"}]:
+            assert client.put("/api/v1/models/jev", json=selected | invalid).status_code == 422
+        saved = client.put("/api/v1/models/jev", json=selected).json()
+        assert saved["jev"] == selected and not saved["embedding_active"]
+        path = "/api/v1/conversations/ideas/messages"
+        assert client.post(path, json={"body": "写文案", "client_message_id": str(uuid4())}).status_code == 202
+        assert client.get(path).json()[1]["text"] == "write"
+        assert calls[0]["model"] == selected["model"] and calls[0]["url"] == selected["url"]
+    with TestClient(create_app(home)) as client:
+        assert client.get("/api/v1/models/config").json()["jev"] == selected
