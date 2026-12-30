@@ -105,3 +105,12 @@
 .ability-row select{width:100%;min-width:0;border:1px solid #dbe7df;background:#fafcfb;color:inherit;border-radius:9px;padding:10px;font-size:13px}
 .ability-row button:disabled{opacity:.45;cursor:default}
 @media(max-width:850px){.ability-row{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:16px}.ability-row>div{grid-column:1/-1}.default-toolbar button:last-child{margin-left:0}}
+
+#executionProgress { color:#236d5c; background:#eef7f3; font-size:13px; padding:8px 14px; margin-bottom:8px; border-radius:10px; white-space:pre-line; max-height:90px; overflow:auto; overflow-wrap:anywhere }
+.task-card.task-info { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+.task-info [data-status="failed"], #externalConnectionNote .mode-warning { color:#a54b21 }
+#externalConnectionNote p { overflow-wrap:anywhere; margin:12px 0; line-height:1.6 }
+#externalConnectionNote button:disabled { opacity:.5; cursor:default }
+#externalConnectionNote h3 { margin:20px 0 10px }
+#externalConnectionNote input { width:100%; margin-top:10px; padding:12px; border:1px solid #d5e4dc; border-radius:10px; font:inherit }
+#externalConnectionNote input[hidden] { display:none }

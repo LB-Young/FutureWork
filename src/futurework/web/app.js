@@ -73,6 +73,20 @@ const itemById = (id) => [...agents, ...groups].find((item) => item.id === id);
 const avatar = (item, className = '') => `<span class="avatar ${className}" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</span>`;
 
 let running = new Set();
+let progress = [];
+const taskLabels = { running: '执行中', completed: '已完成', failed: '执行失败', cancelled: '已取消' };
+
+function renderProgress() {
+  const node = $('#executionProgress');
+  const lines = progress.filter(p => p.agent_id === selected || selected === 'assistant').map(p => {
+    const name = p.agent_id === 'assistant' ? bootstrap.ui.assistant_name : itemById(p.agent_id)?.name || p.agent_id;
+    const limit = p.timeout_seconds ? ` / ${p.timeout_seconds} 秒` : '';
+    const output = p.output_bytes == null ? '' : ` · 已接收 ${p.output_bytes} 字节`;
+    return `${name} · ${p.stage} · 已用 ${p.elapsed_seconds} 秒${limit}${output}`;
+  });
+  node.hidden = !lines.length;
+  node.textContent = lines.join('\n');
+}
 let groupSpeakers = {};
 let lastSpeaker = null;
 
@@ -119,6 +133,7 @@ function statusLabel(id) {
 
 function updateStatuses() {
   if (!bootstrap) return;
+  renderProgress();
   updateCompactButton();
   document.querySelectorAll('[data-run]').forEach((node) => {
     const state = runState(node.dataset.run);
@@ -326,7 +341,8 @@ function renderChat() {
     const face = assistant || message.speaker === bootstrap.ui.assistant_name
       ? '<div class="avatar assistant-avatar">✦</div>' : avatar(speakerAgent || item);
     const approvalCard = message.approval ? `<div class="task-card"><span class="task-card-label">待我审批</span><h4>${escapeHtml(message.approval_description)}</h4><button class="approve-action" data-approval="${message.approval_id}" data-decision="approve">批准</button><button class="approve-action" data-approval="${message.approval_id}" data-decision="reject" style="margin-left:15px;color:#a08373">拒绝</button></div>` : '';
-    const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${escapeHtml(message.task_id)}">查看任务分派</button><button class="task-cancel" data-task="${escapeHtml(message.task_id)}">终止任务</button></div>` : '';
+    const cancel = message.task_status === 'running' ? `<button class="task-cancel" data-task="${escapeHtml(message.task_id)}">终止任务</button>` : '';
+    const taskCard = message.task_id && !own ? `<div class="task-card task-info"><span class="task-card-label" data-status="${escapeHtml(message.task_status || '')}">${taskLabels[message.task_status] || '任务已记录'}</span><button class="task-action" data-task="${escapeHtml(message.task_id)}">查看任务分派</button>${cancel}</div>` : '';
     const deliveryCard = message.deliveryError ? `<div class="delivery-error">发送状态尚未确认 <button class="retry-message" data-message="${escapeHtml(message.client_message_id)}">用同一消息 ID 重试</button></div>` : '';
     return `<div class="message-row ${own ? 'mine' : message === latestReply ? 'latest-reply' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble"><div class="message-content">${renderMessageText(message.text)}</div>${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
   }).join('');
@@ -735,6 +751,86 @@ async function deleteModelSettings() {
   } catch (error) { showToast(error.message); }
 }
 
+async function showExecutionMode(agent, note) {
+  note.textContent = '正在读取执行配置…';
+  const path = `/agents/${encodeURIComponent(agent.id)}/execution-mode`;
+  try {
+    const data = await api(path, { cache: 'no-store' });
+    if (settingsAgent !== agent) return;
+    note.innerHTML = '<h3>执行模式</h3>';
+    const timeout = data.timeout_seconds % 60 ? data.timeout_seconds + ' 秒' : data.timeout_seconds / 60 + ' 分钟';
+    const info = document.createElement('p');
+    info.textContent = '执行超时 · ' + timeout;
+    if (!data.models) {
+      note.append('此执行器自行管理权限。连接参数请在 ~/.FutureWork/agent_backends.toml 中配置。', info);
+      return;
+    }
+    const select = document.createElement('select');
+    select.id = 'executionMode';
+    select.setAttribute('aria-label', '执行模式');
+    for (const [mode, label] of Object.entries(data.options)) select.add(new Option(label, mode));
+    if (!data.mode) {
+      select.add(new Option('由执行器管理权限', ''));
+      select.disabled = true;
+    }
+    select.value = data.mode || '';
+    const hint = document.createElement('p');
+    const describe = () => {
+      const full = ['danger-full-access', 'bypassPermissions'].includes(select.value);
+      hint.textContent = full ? '可在当前系统账户权限内读写文件、执行命令，无需逐次审批。仅分派可信任务。'
+        : select.value === 'workspace-write' ? '工作区：' + data.workdir
+        : '遵循所选模式的权限限制。普通 CLI 无法转发交互审批。';
+      hint.hidden = !data.mode;
+      hint.className = full ? 'mode-warning' : '';
+    };
+    describe();
+    const title = document.createElement('h3');
+    title.textContent = '模型';
+    const model = document.createElement('select');
+    model.id = 'externalModel';
+    model.setAttribute('aria-label', '外接模型');
+    model.add(new Option('跟随执行器默认模型', ''));
+    for (const id of new Set([data.model, ...data.models])) {
+      if (id) model.add(new Option(id, id));
+    }
+    model.add(new Option('自定义模型 ID…', '*'));
+    model.value = data.model;
+    const custom = document.createElement('input');
+    custom.placeholder = '输入执行器支持的模型 ID';
+    custom.setAttribute('aria-label', '自定义模型 ID');
+    custom.maxLength = 200;
+    const modelId = () => model.value === '*' ? custom.value.trim() : model.value;
+    const save = document.createElement('button');
+    save.className = 'primary-button';
+    save.textContent = '保存配置';
+    const changed = () => {
+      describe();
+      custom.hidden = model.value !== '*';
+      save.disabled = (!custom.hidden && !modelId()) ||
+        (select.value === (data.mode || '') && modelId() === data.model);
+    };
+    select.onchange = model.onchange = custom.oninput = changed;
+    changed();
+    save.onclick = async () => {
+      const body = {};
+      if (data.mode && select.value !== data.mode) body.mode = select.value;
+      if (modelId() !== data.model) body.model = modelId();
+      save.disabled = select.disabled = model.disabled = custom.disabled = true;
+      try {
+        Object.assign(data, await api(path, { method: 'PUT', body: JSON.stringify(body) }));
+        showToast(agent.name + ' 配置已保存，下次执行生效');
+      } catch (error) { showToast(error.message); }
+      finally {
+        select.disabled = !data.mode;
+        model.disabled = custom.disabled = false;
+        changed();
+      }
+    };
+    info.textContent += ` · 保存后对使用 ${data.profile} 的新任务生效`;
+    note.append(select, hint, title, model, custom, info, save);
+  } catch (error) { if (settingsAgent === agent) note.textContent = error.message; }
+}
+
 function openSettings() {
   const agent = selected === 'assistant' ? bootstrap.assistant : agents.find((item) => item.id === selected);
   if (!agent) return;
@@ -752,7 +848,7 @@ function openSettings() {
     $('#settingsDrawer .drawer-body').append(note);
   }
   note.hidden = !external;
-  if (external) note.textContent = `${agent.name} 自行管理模型、工具和操作权限。FutureWork 负责分派任务并展示结果；连接参数请在 ~/.FutureWork/agent_backends.toml 中配置。普通 CLI 接入无法转发内部审批，实际操作权限以该执行器自身配置为准；支持 JSONL 审批协议的进程可在这里请求审批。`;
+  if (external) void showExecutionMode(agent, note);
   $('#drawerTitle').textContent = `${agent.name}的能力配置`;
   $('#drawerAgentName').textContent = agent.name;
   $('#drawerAgentRole').textContent = agent.role;
@@ -913,7 +1009,7 @@ async function viewTask(taskId) {
   try {
     const task = await api(`/tasks/${taskId}`);
     const names = task.steps.map((step) => `${step.title}：${itemById(step.agent_id)?.name || '未知 Agent'}`).join('；');
-    showToast(`任务状态：${task.status}。${names}`);
+    showToast(`任务状态：${taskLabels[task.status] || task.status}。${names}`);
   } catch (error) { showToast(error.message); }
 }
 
@@ -938,6 +1034,10 @@ function connectEvents() {
   eventSource?.close();
   eventSource = new EventSource(`${clientConfig.apiBase}/events?after=${lastSequence}`);
   eventSource.addEventListener('activity.snapshot', (event) => applySnapshot(JSON.parse(event.data)));
+  eventSource.addEventListener('execution.progress', (event) => {
+    progress = JSON.parse(event.data);
+    renderProgress();
+  });
   eventSource.addEventListener('group.speakers', (event) => {
     groupSpeakers = JSON.parse(event.data);
     updateGroupSpeaker();
@@ -953,6 +1053,8 @@ function connectEvents() {
   }
   eventSource.onerror = () => {
     eventSource.close();
+    progress = [];
+    renderProgress();
     groupSpeakers = {};
     updateGroupSpeaker();
     reconnectTimer = setTimeout(connectEvents, clientConfig.eventReconnectMs);

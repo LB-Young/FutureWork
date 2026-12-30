@@ -72,16 +72,16 @@ def test_legacy_bundled_external_profiles_migrate_to_cli_toml(tmp_path):
     assert tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"] == profiles
 
 
-def test_unmodified_legacy_profiles_receive_safe_declarative_defaults(tmp_path):
+def test_unmodified_legacy_profiles_receive_declarative_defaults(tmp_path):
     home = ensure_home(tmp_path / "home")
     legacy = files("futurework").joinpath("defaults", "legacy_agent_profiles.toml").read_text()
     backends_file = home / "agent_backends.toml"
     backends_file.write_text(legacy, encoding="utf-8")
     ensure_home(home)
     profiles = tomllib.loads(backends_file.read_text(encoding="utf-8"))["profiles"]
-    assert "read-only" in profiles["codex_local"]["arguments"]
+    assert "danger-full-access" in profiles["codex_local"]["arguments"]
     assert "-m" not in profiles["codex_local"]["arguments"]
-    assert "dontAsk" in profiles["claude_code_local"]["arguments"]
+    assert "bypassPermissions" in profiles["claude_code_local"]["arguments"]
 
 
 def test_external_friend_in_web_and_cli(tmp_path):
@@ -316,3 +316,73 @@ def test_process_approval_appears_in_inbox_and_returns_decision(tmp_path):
         assert await turn == "approve"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("agent,flag,default,choice", [
+    ("codex", "-s", "danger-full-access", "read-only"),
+    ("claude_code", "--permission-mode", "bypassPermissions", "plan"),
+])
+def test_execution_modes_persist_and_apply_to_new_calls(tmp_path, agent, flag, default, choice):
+    home = ensure_home(tmp_path / "home")
+    app = create_web_app(home)
+    client = TestClient(app)
+    path = f"/api/v1/agents/{agent}/execution-mode"
+    result = client.get(path).json()
+    assert result["mode"] == default and result["timeout_seconds"] == 1800
+    assert app.state.config["tool_runtime"]["max_calls_per_round"] == 30
+    registry = app.state.task_runtime.agent.backends
+    original = registry.for_agent(agent).profile["arguments"]
+    assert client.put(path, json={"mode": "--unknown"}).status_code == 422
+    assert client.put(path, json={"mode": choice}).json()["mode"] == choice
+    args = registry.for_agent(agent).profile["arguments"]
+    assert args[args.index(flag) + 1] == choice
+    assert original[original.index(flag) + 1] == default
+    assert TestClient(create_web_app(home)).get(path).json()["mode"] == choice
+
+
+def test_delegation_timeout_keeps_partial_output_and_reports_failure(tmp_path):
+    home = configured_home(tmp_path)
+    (home / "workspace" / "agent.py").write_text(
+        'import time, sys\nprint("private text", flush=True)\n'
+        'print("partial error", file=sys.stderr, flush=True)\ntime.sleep(10)\n')
+    app = create_web_app(home)
+    config = app.state.config
+    config["agent_backends"]["profiles"]["local"]["timeout_seconds"] = 1
+    runtime = app.state.task_runtime.agent
+
+    async def run():
+        task = asyncio.create_task(runtime.delegation_service.execute("测试", "agent", "external"))
+        await asyncio.sleep(.5)
+        snapshot = runtime.execution_snapshot()
+        assert snapshot[0]["output_bytes"] > 0 and "private text" not in str(snapshot)
+        return json.loads(await task)
+
+    result = asyncio.run(run())
+    assert not runtime.execution_snapshot()
+    assert result["status"] == "failed" and result["duration_ms"] >= 990
+    message = app.state.database.messages("external", 10)[-1]
+    assert message["task_status"] == "failed" and message["task_id"] == result["task_id"]
+    assert "超时" in message["text"] and "private text" not in message["text"]
+    trace = home / "memory" / "agents" / "external" / "external_calls.jsonl"
+    event = json.loads(trace.read_text().splitlines()[-1])
+    assert event["duration_ms"] >= 990
+    assert "private text" in event["transport_output"]["stdout"]
+    assert "partial error" in event["transport_output"]["stderr"]
+
+
+@pytest.mark.parametrize("agent,flag", [("codex", "-m"), ("claude_code", "--model"), ("openclaw", "--model")])
+def test_external_model_override(tmp_path, agent, flag):
+    home = ensure_home(tmp_path / "home")
+    app = create_web_app(home)
+    client = TestClient(app)
+    path = f"/api/v1/agents/{agent}/execution-mode"
+    registry = app.state.task_runtime.agent.backends
+    original = registry.for_agent(agent).profile["arguments"].copy()
+    assert client.put(path, json={"model": "--bad"}).status_code == 422
+    model = "provider/test-v1:2"
+    assert client.put(path, json={"model": model}).json()["model"] == model
+    args = registry.for_agent(agent).profile["arguments"]
+    assert args[args.index(flag)+1] == model
+    assert TestClient(create_web_app(home)).get(path).json()["model"] == model
+    assert client.put(path, json={"model": ""}).json()["model"] == ""
+    assert registry.for_agent(agent).profile["arguments"] == original

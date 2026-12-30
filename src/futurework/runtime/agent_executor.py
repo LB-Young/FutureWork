@@ -1,6 +1,7 @@
 """Execute one Agent model and approved tool loop under fixed run inputs."""
 
 import asyncio
+from time import monotonic
 import json
 from collections import Counter
 from contextlib import contextmanager
@@ -19,7 +20,7 @@ from futurework.integrations.model_gateway.types import ModelRequest
 from futurework.runtime.run_spec import AgentRun
 from futurework.runtime.tool_dispatch import ToolRegistry
 from futurework.runtime.tool_execution import ToolCall, ToolExecutionLayer
-from futurework.runtime.errors import ExternalAgentFailure, UncertainOutcomeError, explain_external_failure, retry_operation
+from futurework.runtime.errors import ToolLimitError, ExternalAgentFailure, UncertainOutcomeError, explain_external_failure, retry_operation
 from futurework.kinds import ASSISTANT, FRIEND, TEAM
 
 
@@ -61,6 +62,13 @@ class AgentRuntime:
         self.group_service = None
         self.workflow_executor = None
         self.active: Counter[str] = Counter()
+
+        self.executions = {}
+
+    def execution_snapshot(self):
+        now = monotonic()
+        return [{**fields, "elapsed_seconds": int(now - started)}
+                for started, fields in self.executions.values()]
 
     @contextmanager
     def track_activity(self, conversation_id: str):
@@ -117,12 +125,16 @@ class AgentRuntime:
 
             record("turn_start", request={"history": run.history, "tools": run.tools,
                                           "role": run.role, "model": run.model_alias})
+            started = monotonic()
+            self.executions[run_id] = (started, {"agent_id": run.agent_id, "stage": "准备执行"})
             try:
                 result = await self._execute_turn(run, run_id)
             except (Exception, asyncio.CancelledError) as error:
-                record("turn_error", error_type=type(error).__name__, error=str(error))
+                record("turn_error", duration_ms=round((monotonic() - started) * 1000), error_type=type(error).__name__, error=str(error))
                 raise
-            record("turn_end", response=asdict(result))
+            finally:
+                self.executions.pop(run_id, None)
+            record("turn_end", response=asdict(result), duration_ms=round((monotonic() - started) * 1000))
             return result
 
     async def _execute_turn(self, run: AgentRun, run_id: str) -> AgentResponse:
@@ -130,8 +142,13 @@ class AgentRuntime:
         trace = self.config["trace"]["enabled"]
         task_id = next((item.get("task_id") for item in reversed(run.history)
                         if item.get("task_id")), None)
+        started, progress = self.executions[run_id]
         backend = self.backends.for_agent(run.agent_id)
         if backend is not None:
+            timeout = backend.profile.get("timeout_seconds", 1800)
+            progress.update(stage="调用外接服务", timeout_seconds=timeout)
+            if hasattr(backend, "progress"):
+                backend.progress = progress
             latest_user = next((item for item in reversed(run.history)
                                 if item.get("from") in {"me", "delegate"}), None)
             external_request = AgentRequest(
@@ -142,7 +159,7 @@ class AgentRuntime:
             call_id = str(uuid4())
             if trace:
                 self.memory_store.record(run.scope, "external_calls", {
-                    "type": "external_request", "run_id": run_id, "task_id": task_id,
+                    "type": "external_request", "timeout_seconds": timeout, "run_id": run_id, "task_id": task_id,
                     "call_id": call_id, "actor_id": run.agent_id,
                     "backend_kind": self.config["agent_execution"].get(run.agent_id, {}).get("kind"),
                     "request": asdict(external_request),
@@ -175,7 +192,7 @@ class AgentRuntime:
             except asyncio.CancelledError:
                 if trace:
                     self.memory_store.record(run.scope, "external_calls", {
-                        "type": "external_error", "run_id": run_id, "task_id": task_id,
+                        "type": "external_error", "duration_ms": round((monotonic() - started) * 1000), "run_id": run_id, "task_id": task_id,
                         "call_id": call_id, "actor_id": run.agent_id,
                         "error_type": "CancelledError", "error": "external call cancelled",
                     })
@@ -183,17 +200,23 @@ class AgentRuntime:
             except Exception as error:
                 if trace:
                     self.memory_store.record(run.scope, "external_calls", {
-                        "type": "external_error", "run_id": run_id, "task_id": task_id,
+                        "type": "external_error", "duration_ms": round((monotonic() - started) * 1000), "run_id": run_id, "task_id": task_id,
                         "call_id": call_id, "actor_id": run.agent_id,
                         "error_type": type(error).__name__, "error": str(error),
                         "transport_output": getattr(error, "transport_output", None),
                         "http_response": (getattr(error.response, "text", None)
                                           if getattr(error, "response", None) is not None else None),
                     })
-                raise ExternalAgentFailure(explain_external_failure(error)) from error
+                detail = explain_external_failure(error)
+                output = getattr(error, "transport_output", None)
+                if isinstance(output, dict) and isinstance(output.get("exit_code"), int):
+                    detail += f"（退出码 {output['exit_code']}）"
+                if "timed out" in str(error):
+                    detail += f"（上限 {timeout} 秒）"
+                raise ExternalAgentFailure(detail) from error
             if trace:
                 self.memory_store.record(run.scope, "external_calls", {
-                    "type": "external_response", "run_id": run_id, "task_id": task_id,
+                    "type": "external_response", "duration_ms": round((monotonic() - started) * 1000), "run_id": run_id, "task_id": task_id,
                     "call_id": call_id, "actor_id": run.agent_id, "response": answer,
                     "transport_output": external_result.transport_output,
                 })
@@ -333,6 +356,7 @@ class AgentRuntime:
                     f"\n{budget_stop} 根据已有结果直接回复，说明已完成的步骤和仍待处理的事项。"
                     "没有成功执行的配置或操作不得报告为完成。")
             request = ModelRequest(alias=run.model_alias, messages=provider_messages, tools=round_tools)
+            progress["stage"] = "等待模型回复"
             async def generate_traced():
                 model_call_id = str(uuid4())
                 if trace:
@@ -405,13 +429,17 @@ class AgentRuntime:
                                        "不要原样重试。若确实缺少必要信息，明确说明具体缺口。")}
                     continue
                 return AgentResponse(result.text, delegated_task_id)
-            if not round_tools or len(result.tool_calls) > self.config["tool_runtime"]["max_calls_per_round"]:
-                raise RuntimeError("模型工具调用超出权限或限额")
+            limit = self.config["tool_runtime"]["max_calls_per_round"]
+            if not round_tools:
+                raise ToolLimitError("本轮未开放工具，模型请求的工具未执行")
+            if len(result.tool_calls) > limit:
+                raise ToolLimitError(f"模型一次请求了 {len(result.tool_calls)} 次工具调用，超过单轮上限 {limit}，本轮未执行")
             messages.append({"role": "assistant", "content": result.text,
                              "message_id": str(uuid4()),
                              "tool_calls": [{"id": call.id, "type": "function", "function": {"name": call.name,
                                              "arguments": json.dumps(call.arguments)}} for call in result.tool_calls]})
             for call in result.tool_calls:
+                progress["stage"] = f"调用工具 · {call.name}"
                 if used == budget and not budget_stop:
                     if self.approval_store is None:
                         budget_stop = "工具额度已用完，当前入口没有审批通道。"

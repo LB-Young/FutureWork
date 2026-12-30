@@ -1,6 +1,8 @@
 """Execute XiaoWei's explicit delegation tool requests against friends or teams."""
 
 import json
+from time import monotonic
+from futurework.runtime.errors import ExternalAgentFailure, ToolLimitError
 import asyncio
 from uuid import uuid4
 
@@ -118,23 +120,29 @@ class DelegationService:
                 assignment = self.message_service.insert(
                     connection, agent["id"], "delegate", self.config["ui"]["assistant_name"],
                     prompt, task_id=task_id)
+            started = monotonic()
             try:
                 answer = await Agent(agent, self.agent_runtime).run(
                     [{**assignment, "from": "delegate"}], ScopeKey(FRIEND, agent["id"]))
-            except asyncio.CancelledError:
+            except (Exception, asyncio.CancelledError) as error:
+                elapsed = round((monotonic() - started) * 1000)
+                cancelled = isinstance(error, asyncio.CancelledError)
+                status = "cancelled" if cancelled else "failed"
+                reason = (str(error) if isinstance(error, (ExternalAgentFailure, ToolLimitError))
+                          else f"{type(error).__name__}，请查看该好友的 turns.jsonl 日志")
+                label = "任务已取消" if cancelled else f"任务失败 · {reason}"
                 with self.database.transaction() as connection:
-                    connection.execute("UPDATE task_steps SET status='cancelled' WHERE id=? AND status='running'", (step_id,))
-                    connection.execute("UPDATE tasks SET status='cancelled' WHERE id=? AND status='running'", (task_id,))
-                    self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "cancelled"})
-                raise
-            except Exception as error:
-                with self.database.transaction() as connection:
-                    connection.execute("UPDATE task_steps SET status='failed' WHERE id=?", (step_id,))
-                    connection.execute("UPDATE tasks SET status='failed' WHERE id=?", (task_id,))
-                    self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "failed"})
-                return json.dumps({"task_id": task_id, "status": "failed",
-                                   "error": f"{type(error).__name__}: {error}"}, ensure_ascii=False)
-            outputs.append({"agent_id": agent["id"], "name": agent["name"], "title": title, "answer": answer})
+                    connection.execute("UPDATE task_steps SET status=? WHERE id=?", (status, step_id))
+                    connection.execute("UPDATE tasks SET status=? WHERE id=? AND status='running'", (status, task_id))
+                    self.message_service.insert(connection, agent["id"], "agent", agent["name"],
+                                                f"{label}（耗时 {elapsed / 1000:.2f} 秒）", task_id=task_id)
+                    self.database.emit(connection, "task.updated", {"task_id": task_id, "status": status})
+                if cancelled:
+                    raise
+                return json.dumps({"task_id": task_id, "status": status, "agent_id": agent["id"],
+                                   "duration_ms": elapsed, "error": reason}, ensure_ascii=False)
+            outputs.append({"agent_id": agent["id"], "name": agent["name"], "title": title,
+                            "duration_ms": round((monotonic() - started) * 1000), "answer": answer})
             with self.database.transaction() as connection:
                 connection.execute("UPDATE task_steps SET status='completed' WHERE id=? AND status='running'", (step_id,))
                 self.message_service.insert(connection, agent["id"], "agent", agent["name"], answer, task_id=task_id)

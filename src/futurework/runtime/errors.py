@@ -4,6 +4,10 @@ import asyncio
 import httpx
 
 
+class ToolLimitError(RuntimeError):
+    """A safe explanation of rejected model tool calls."""
+
+
 class UncertainOutcomeError(RuntimeError):
     """A prior tool or external Agent may already have changed outside state."""
 

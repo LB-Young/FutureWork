@@ -28,6 +28,7 @@ from futurework.contexts.types import ScopeKey
 from futurework.home import ensure_home
 from futurework.runtime.run_params import RunParams
 from futurework.runtime.task_runtime import RequestConflict, TaskRuntime
+from futurework.services.execution_modes import execution_modes
 from futurework.services.agent_service import AgentService, AgentServiceError
 from futurework.services.group_service import GroupService, GroupServiceError
 from futurework.services.message_service import MessageService
@@ -389,6 +390,26 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             raise HTTPException(404, "agent not found")
         return {**result, "extensions": config["agent_extensions"].get(agent_id, {})}
 
+    @app.get("/api/v1/agents/{agent_id}/execution-mode")
+    def read_mode(agent_id: str):
+        if not database.agent(agent_id):
+            raise HTTPException(404, "agent not found")
+        try:
+            return execution_modes(config, config_store, agent_id)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.put("/api/v1/agents/{agent_id}/execution-mode")
+    def update_mode(agent_id: str, body: dict[str, str]):
+        if not database.agent(agent_id):
+            raise HTTPException(404, "agent not found")
+        try:
+            if not body or body.keys() - {"mode", "model"}:
+                raise ValueError("请指定执行模式或模型")
+            return execution_modes(config, config_store, agent_id, body.get("mode"), body.get("model"))
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
     @app.get("/api/v1/agents/{agent_id}/health")
     async def agent_health(agent_id: str):
         """Probe a configured external backend without running a user task."""
@@ -588,11 +609,16 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             idle = 0.0
             previous = None
             previous_speakers = None
+            previous_progress = None
             while not await request.is_disconnected():
                 active = sorted(agent_runtime.active)
                 if active != previous:
                     previous = active
                     yield f"event: activity.snapshot\ndata: {json.dumps(active)}\n\n"
+                progress = agent_runtime.execution_snapshot()
+                if progress != previous_progress:
+                    previous_progress = progress
+                    yield f"event: execution.progress\ndata: {json.dumps(progress)}\n\n"
                 speakers = task_runtime.team.active_speakers()
                 if speakers != previous_speakers:
                     previous_speakers = speakers
