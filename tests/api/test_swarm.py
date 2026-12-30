@@ -159,3 +159,19 @@ def test_systemone_incomplete_result_keeps_every_member(tmp_path, monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "post", decide)
     turns, _ = run_swarm(tmp_path, monkeypatch, ["资料", "配图", "文案"], query="写文案")
     assert [key for key, _ in turns] == ["research", "design", "write"]
+
+
+def test_answered_question_allows_silent_peers(tmp_path, monkeypatch):
+    async def rank(query, members, settings=None):
+        return [0.1, 0.8, 0.1]
+
+    monkeypatch.setattr("futurework.runtime.swarm_ranker._scores", rank)
+    turns, messages = run_swarm(tmp_path, monkeypatch, [
+        "设计界面找我。", "[[swarm:pass]]", "[[swarm:pass]]",
+    ], query="设计界面该找谁？")
+    assert [m["text"] for m in messages] == ["设计界面找我。"]
+    assert "第一位发言人" in turns[0][1][-1]["text"]
+    for _, history in turns[1:]:
+        prompt = history[-1]["text"]
+        assert "本轮已有小绘发言" in prompt
+        assert "已有回复完整回答用户问题时，只输出 [[swarm:pass]]" in prompt
