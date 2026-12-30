@@ -12,8 +12,9 @@ from futurework.integrations.model_gateway.types import ModelRequest
 class VisionGateway:
     """Analyze a workspace image or HTTPS image with a configured vision model."""
 
-    def __init__(self, config: dict, gateway: ModelGateway | None = None) -> None:
+    def __init__(self, config: dict, gateway: ModelGateway | None = None, *, video: bool = False) -> None:
         self.config = config
+        self.video = video
         self.gateway = gateway or ModelGateway(config)
 
     def _image_url(self, source: str) -> str:
@@ -39,7 +40,8 @@ class VisionGateway:
 
     async def analyze_many(self, sources: list[str], prompt: str) -> str:
         """Send several sampled image frames to one vision request."""
-        alias = self.config["media"]["aliases"].get("image_understanding", "")
+        aliases = self.config["media"]["aliases"]
+        alias = (self.video and aliases.get("video_understanding")) or aliases.get("image_understanding", "")
         model = self.config["models"]["models"].get(alias, {})
         if model.get("model_type") != "vision":
             raise ValueError("未配置有效的图片理解模型")

@@ -21,6 +21,13 @@ ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 MODEL_CONFIG_LOCK = threading.RLock()
 
 
+MEDIA_TYPES = {
+    "image_understanding": "vision", "video_understanding": "vision",
+    "image_generation": "image_generation", "image_edit": "image_edit",
+    "video_generation": "video_generation",
+}
+
+
 class ModelConfigService:
     """Persist model settings without putting credentials in TOML or API responses."""
 
@@ -48,6 +55,7 @@ class ModelConfigService:
         providers = self.config["models"]["providers"]
         models = self.config["models"]["models"]
         usage = self._usage_map()
+        decision = jev.decision_settings(self.config)
         return {"providers": [{"id": name, "adapter": item["adapter"], "base_url": item["base_url"],
                                 "api_key_env": item.get("api_key_env", ""),
                                 "has_key": bool(api_key(item)), "allow_no_key": item.get("allow_no_key", False)}
@@ -58,18 +66,21 @@ class ModelConfigService:
                             "supports_tools": item.get("supports_tools", True), "model_type": item.get("model_type", "text"),
                             "used_by": usage.get(alias, [])}
                            for alias, item in models.items()],
-                "jev": self.config["model"].get("jev") or {
+                "defaults": {"language": self.config["model"]["default_model"],
+                             "decision": self.config["model"].get("decision_model", ""),
+                             **{k: self.config["media"]["aliases"].get(k, "") for k in MEDIA_TYPES}},
+                "jev": {k: decision[k] for k in ("url", "model")} if decision else {
                     "url": os.getenv("FUTUREWORK_SWARM_DECISION_URL", jev.DEFAULT_URL),
                     "model": os.getenv("FUTUREWORK_SWARM_MODEL", "tev1:0.8b")
                              if not os.getenv("FUTUREWORK_SWARM_EMBED_URL") else "tev1:0.8b",
                 },
-                "embedding_active": bool(os.getenv("FUTUREWORK_SWARM_EMBED_URL") and not self.config["model"].get("jev")),
+                "embedding_active": bool(os.getenv("FUTUREWORK_SWARM_EMBED_URL") and not self.config["model"].get("jev") and not self.config["model"].get("decision_model")),
                 "default_model": self.config["model"]["default_model"],
                 "default_output_tokens": self.config["model"]["max_output_tokens"]}
 
     def save_provider(self, name: str, adapter: str, base_url: str, *, key: str = "",
                       approve_key_change: bool = False) -> dict:
-        if not ID.fullmatch(name) or adapter not in {"openai_chat", "anthropic_messages"}:
+        if not ID.fullmatch(name) or adapter not in {"openai_chat", "systemone", "anthropic_messages"}:
             raise ValueError("平台 ID 或协议无效")
         url = urlsplit(base_url.rstrip("/"))
         loopback = url.hostname in {"localhost", "127.0.0.1", "::1"}
@@ -142,8 +153,10 @@ class ModelConfigService:
                    max_output_tokens: int | None, supports_tools: bool, model_type: str) -> dict:
         if not ID.fullmatch(alias) or provider not in self.config["models"]["providers"] or not remote_id.strip():
             raise ValueError("模型别名、平台或模型 ID 无效")
-        if model_type not in {"text", "vision", "image_generation", "image_edit", "video_generation"}:
+        if model_type not in {"text", "vision", "image_generation", "image_edit", "video_generation", "decision"}:
             raise ValueError("模型类型无效")
+        if self.config["models"]["providers"][provider]["adapter"] == "systemone" and model_type != "decision":
+            raise ValueError("System One 平台只支持决策模型")
         if (type(context_window) is not int or not 2 <= context_window <= 10000000
                 or (max_output_tokens is not None and not 0 < max_output_tokens < context_window)):
             raise ValueError("上下文窗口须大于最大输出长度")
@@ -157,6 +170,9 @@ class ModelConfigService:
         with self.lock:
             path = self.home / "models.toml"
             document = tomlkit.parse(path.read_text(encoding="utf-8"))
+            existing = self.config["models"]["models"].get(alias)
+            if existing and existing.get("model_type", "text") != model_type and self._model_references(alias):
+                raise ValueError("请先更换使用该模型的默认配置或成员，再修改模型类型")
             table = document["models"].get(alias)
             table = table if table is not None else tomlkit.table()
             if max_output_tokens is None and "max_output_tokens" in table:
@@ -176,6 +192,36 @@ class ModelConfigService:
             self.config["model"]["available_models"] = list(self.config["models"]["models"])
             return self.catalog()
 
+    def set_capability(self, kind: str, alias: str) -> dict:
+        with self.lock:
+            if kind == "language":
+                return self.set_default(alias)
+            if kind not in MEDIA_TYPES and kind != "decision":
+                raise ValueError("未知模型能力")
+            model = self.config["models"]["models"].get(alias)
+            if not (kind == "video_understanding" and not alias):
+                if not model or model.get("model_type") != MEDIA_TYPES.get(kind, "decision"):
+                    raise ValueError("模型不存在或与所选能力不匹配")
+            if kind == "decision":
+                path = self.home / "app.toml"
+                doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+                doc["model"]["decision_model"] = alias
+                doc["model"].pop("jev", None)
+                self._replace(path, tomlkit.dumps(doc))
+                self.config["model"]["decision_model"] = alias
+                self.config["model"].pop("jev", None)
+            else:
+                path = self.home / "media.toml"
+                doc = tomlkit.parse(path.read_text(encoding="utf-8") if path.exists() else "schema_version = 1\n")
+                if "media" not in doc:
+                    doc["media"] = tomlkit.table()
+                if "aliases" not in doc["media"]:
+                    doc["media"]["aliases"] = tomlkit.table()
+                doc["media"]["aliases"][kind] = alias
+                self._replace(path, tomlkit.dumps(doc))
+                self.config["media"]["aliases"][kind] = alias
+            return self.catalog()
+
     def set_jev(self, model: str, url: str) -> dict:
         model, url = model.strip(), url.strip().rstrip("/")
         if not model or any(c.isspace() or not c.isprintable() for c in model):
@@ -189,8 +235,10 @@ class ModelConfigService:
             path = self.home / "app.toml"
             document = tomlkit.parse(path.read_text(encoding="utf-8"))
             settings = {"model": model, "url": url}
+            document["model"].pop("decision_model", None)
             document["model"]["jev"] = settings
             self._replace(path, tomlkit.dumps(document))
+            self.config["model"].pop("decision_model", None)
             self.config["model"]["jev"] = settings
             return self.catalog()
 
@@ -271,6 +319,7 @@ class ModelConfigService:
                 usage[alias].append(label)
 
         add(self.config["model"]["default_model"], "新建好友的默认模型")
+        add(self.config["model"].get("decision_model"), "默认决策模型")
         add(self.config["assistant"]["model"]["id"], "小未")
         for item in self.config["agents"]["seed"]:
             if self.config["agent_execution"].get(item["id"], {}).get("kind", "native") == "native":

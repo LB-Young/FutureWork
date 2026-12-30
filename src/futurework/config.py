@@ -199,6 +199,9 @@ def load_config(home: Path) -> dict:
     config["model"]["available_models"] = list(raw["models"]["models"])
     if config["model"]["default_model"] not in config["model"]["available_models"]:
         raise ValueError("app.toml default_model must name an alias in models.toml")
+    decision = config["model"].get("decision_model")
+    if decision and raw["models"]["models"].get(decision, {}).get("model_type") != "decision":
+        raise ValueError("app.toml decision_model must name a decision model in models.toml")
     if config["model"]["provider"] not in {"registry", "mock"}:
         raise ValueError("model.provider must be registry or mock")
     config["assistant"] = assistant

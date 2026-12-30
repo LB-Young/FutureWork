@@ -30,9 +30,11 @@ id = "ollama_local"
 
 先运行 `ollama pull tev1:0.8b`。未 @ 指定成员且有 2 至 26 名活跃成员时，默认向本机 Ollama 的 `/v1/systemone` 发送本次问题、成员 ID、角色及职责。模型判断谁最适合先处理请求，所有候选按返回概率降序排列。同分保留配置顺序。超过 26 人、服务不可用或结果无效时按原顺序执行。排序只影响初始顺序，后续交接仍然优先。此次排序请求不占成员调用额度。
 
-在 **设置 → Jev 决策模型** 填写本机 System One 接口地址和已安装的模型 ID。Ollama 默认地址为 `http://127.0.0.1:11434/v1/systemone`，LM Studio 默认为 `http://127.0.0.1:1234/v1/systemone`。保存后从下一次 Swarm 调度开始使用，成员对话模型保持不变。保存只写入配置，不下载模型，也不检查服务是否在线。
+打开 **设置 → 默认模型**，在「决策模型」选择 Ollama 或 LM Studio 已安装的决策模型并保存。新下载的模型可点「刷新本地模型」重新发现。未识别时在「模型服务」中将类型设为「决策（System One）」。
 
-界面保存的 `~/.FutureWork/app.toml` 中的 `[model.jev]` 优先于环境变量。要恢复环境变量控制，请删除该小节并重启服务。未保存界面配置时，可用 `FUTUREWORK_SWARM_DECISION_URL` 和 `FUTUREWORK_SWARM_MODEL` 指定决策服务，或设置 `FUTUREWORK_SWARM_EMBED_URL` 启用向量排序。以下示例使用 LM Studio 的向量模型。
+接入云端时，在 **模型服务** 添加支持 System One 的平台，选择对应协议，填写 HTTPS 服务地址（例如 `https://api.typesafe.ai/v1`）和 Bearer 密钥，保存平台，再添加厂商提供的模型 ID 并选为默认决策模型。Swarm 排序会将问题及成员 ID、职责和角色发送给所选平台。
+
+保存后 `app.toml` 的 `[model].decision_model` 指向模型别名，优先于环境变量，旧版 `[model.jev]` 在首次保存新决策模型前仍然生效。未保存时，可用 `FUTUREWORK_SWARM_DECISION_URL` 和 `FUTUREWORK_SWARM_MODEL` 指定决策服务，或设置 `FUTUREWORK_SWARM_EMBED_URL` 启用向量排序。以下示例使用 LM Studio 的向量模型。
 
 ```sh
 export FUTUREWORK_SWARM_EMBED_URL=http://127.0.0.1:1234/v1/embeddings

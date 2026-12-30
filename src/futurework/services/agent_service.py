@@ -144,6 +144,8 @@ class AgentService:
             raise AgentServiceError(422, "外接 Agent 的模型、工具与审批由外接程序管理；请修改连接配置")
         if proposal["model"] not in self.config["model"]["available_models"]:
             raise AgentServiceError(422, "model is not available")
+        if self.config["models"]["models"][proposal["model"]].get("model_type", "text") not in {"text", "vision"}:
+            raise AgentServiceError(422, "请选择支持对话的模型")
         tools = proposal["tools"]
         available = (set(self.config["permissions"]["available_tools"])
                      | ({"delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"} if agent_id == ASSISTANT else set())

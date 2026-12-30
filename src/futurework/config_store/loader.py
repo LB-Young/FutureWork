@@ -160,7 +160,7 @@ def load_user_config(home: Path) -> dict:
     model_aliases = set(models.get("models", {}))
     providers = models.get("providers", {})
     for provider_id, provider in providers.items():
-        if provider.get("adapter") not in {"openai_chat", "anthropic_messages", "http_provider"}:
+        if provider.get("adapter") not in {"openai_chat", "systemone", "anthropic_messages", "http_provider"}:
             raise ValueError(f"Unknown adapter for provider {provider_id}")
         url = provider.get("base_url", "")
         dynamic_url = provider.get("adapter") == "http_provider" and isinstance(url, str) and re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", url)
@@ -175,7 +175,7 @@ def load_user_config(home: Path) -> dict:
     for alias, model in models.get("models", {}).items():
         if model.get("provider") not in providers or not model.get("remote_id"):
             raise ValueError(f"Invalid model alias {alias} in {home / 'models.toml'}")
-        if model.get("model_type", "text") not in {"text", "vision", "image_generation", "image_edit", "video_generation"}:
+        if model.get("model_type", "text") not in {"text", "vision", "image_generation", "image_edit", "video_generation", "decision"}:
             raise ValueError(f"Invalid model type for {alias}")
         window = model.get("context_window")
         if type(window) is not int or window <= 0:

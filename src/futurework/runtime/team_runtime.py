@@ -7,6 +7,7 @@ from futurework.runtime.agent import Agent
 from futurework.runtime.team_context import TeamContext
 from futurework.runtime.group_controlled import ControlledRuntime
 from futurework.runtime.group_swarm import SwarmRuntime
+from futurework.integrations.model_gateway.jev import decision_settings
 from futurework.runtime.swarm_ranker import rank_candidates
 from futurework.runtime.task_factory import Task, TaskKind
 
@@ -52,7 +53,7 @@ class TeamRuntime:
                     controller = Agent(self.agent_runtime.agent_service.assistant(), self.agent_runtime)
                     runtime = ControlledRuntime(context, members, controller)
                 elif task.kind == TaskKind.GROUP_SWARM:
-                    members = await rank_candidates(params.message, members, trace, self.config["model"].get("jev"))
+                    members = await rank_candidates(params.message, members, trace, decision_settings(self.config))
                     runtime = SwarmRuntime(context, members)
                 else:
                     raise ValueError("TeamRuntime requires a group task")

@@ -2,12 +2,25 @@
 
 import httpx
 
+from futurework.integrations.model_gateway.credentials import api_key
+
 DEFAULT_URL = "http://127.0.0.1:11434/v1/systemone"
+
+
+def decision_settings(config: dict) -> dict | None:
+    alias = config["model"].get("decision_model")
+    if not alias:
+        return config["model"].get("jev")
+    model = config["models"]["models"][alias]
+    provider = config["models"]["providers"][model["provider"]]
+    base = provider["base_url"].rstrip("/")
+    return {"model": model["remote_id"], "provider": provider,
+            "url": base if base.endswith("/systemone") else base + "/systemone"}
 
 
 async def choice_probabilities(
     *, state: str, question: str, instructions: str, criteria: dict[str, str],
-    model: str, url: str = DEFAULT_URL,
+    model: str, url: str = DEFAULT_URL, provider: dict | None = None,
 ) -> dict[str, float]:
     """Return probabilities keyed by caller-supplied option IDs."""
     if not 2 <= len(criteria) <= 26:
@@ -19,8 +32,15 @@ async def choice_probabilities(
             question: {"type": "choice", "instructions": instructions, "criteria": criteria},
         },
     }
+    headers = {}
+    if provider:
+        key = api_key(provider)
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        elif not provider.get("allow_no_key"):
+            raise ValueError("Missing decision model credentials")
     try:
-        async with httpx.AsyncClient(timeout=15, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=15, trust_env=False, headers=headers) as client:
             response = await client.post(url, json=payload)
             response.raise_for_status()
         probs = response.json()["answers"][question]["probabilities"]

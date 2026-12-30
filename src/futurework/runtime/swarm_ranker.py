@@ -19,6 +19,7 @@ async def _scores(query: str, members: list[Agent], settings: dict | None = None
 
     probabilities = await jev.choice_probabilities(
         state=query,
+        provider=settings.get("provider") if settings else None,
         question="first_agent",
         instructions="Which team member is best suited to handle the user's request first?",
         criteria=criteria,

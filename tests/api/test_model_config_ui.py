@@ -120,3 +120,44 @@ def test_jev_live_settings_and_restart(tmp_path, monkeypatch):
         assert calls[0]["model"] == selected["model"] and calls[0]["url"] == selected["url"]
     with TestClient(create_app(home)) as client:
         assert client.get("/api/v1/models/config").json()["jev"] == selected
+
+
+def test_capability_defaults_and_remote_decision(tmp_path, monkeypatch):
+    import asyncio
+    import httpx
+    from futurework.integrations.model_gateway import jev
+
+    home = ensure_home(tmp_path / "home")
+    route = "/api/v1/models/defaults/"
+    with TestClient(create_app(home)) as client:
+        provider = {"id": "cloud_test", "adapter": "systemone", "base_url": "https://example.org/v1"}
+        assert client.put("/api/v1/models/providers", json=provider).is_success
+        model = {"alias": "router", "provider": "cloud_test", "remote_id": "vendor/choice",
+                 "model_type": "decision", "context_window": 32768, "max_output_tokens": None}
+        assert client.put("/api/v1/models/aliases", json=model).is_success
+        assert client.put(route + "language", json={"alias": "router"}).status_code == 422
+        assert client.put(route + "decision", json={"alias": "default_fast"}).status_code == 422
+        for kind, alias in [("decision", "router"), ("video_understanding", "aliyun_qwen_vl"),
+                            ("language", "default_fast"), ("video_generation", "aliyun_wanx_t2v")]:
+            saved = client.put(route + kind, json={"alias": alias}).json()
+            assert saved["defaults"][kind] == alias
+        assert not client.delete("/api/v1/models/aliases/router").is_success
+    with TestClient(create_app(home)) as client:
+        monkeypatch.setenv("FUTUREWORK_MODEL_CLOUD_TEST_API_KEY", "mock-secret")
+        catalog = client.get("/api/v1/models/config")
+        assert "mock-secret" not in catalog.text
+        assert catalog.json()["defaults"] == saved["defaults"]
+        assert client.app.state.config["media"]["aliases"]["video_understanding"] == "aliyun_qwen_vl"
+        settings = jev.decision_settings(client.app.state.config)
+        original = httpx.AsyncClient
+
+        def respond(request):
+            assert str(request.url) == "https://example.org/v1/systemone"
+            assert request.headers["authorization"] == "Bearer mock-secret"
+            return httpx.Response(200, json={"answers": {"route": {"probabilities": {"a": 0.1, "b": 0.9}}}})
+
+        monkeypatch.setattr(jev.httpx, "AsyncClient",
+                            lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs))
+        result = asyncio.run(jev.choice_probabilities(state="query", question="route", instructions="choose",
+                                                     criteria={"a": "a", "b": "b"}, **settings))
+        assert result["b"] == 0.9

@@ -290,7 +290,8 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         return {
             "agents": [{**agent, "extensions": config["agent_extensions"].get(agent["id"], {}), "execution_kind": config["agent_execution"].get(agent["id"], {}).get("kind", "native")}
                        for agent in database.agents()], "assistant": agent_service.assistant(), "groups": database.groups(),
-            "ui": config["ui"], "models": config["model"]["available_models"],
+            "ui": config["ui"], "default_model": config["model"]["default_model"],
+            "models": [a for a, m in config["models"]["models"].items() if m.get("model_type", "text") in {"text", "vision"}],
             "model_labels": {alias: ("Ollama · " + model["remote_id"] if alias.startswith("ollama_auto_") else
                                      "LM Studio · " + model["remote_id"] if alias.startswith("lmstudio_auto_") else alias)
                              for alias, model in config["models"]["models"].items()},
@@ -305,9 +306,9 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         }
 
     @app.get("/api/v1/models/config")
-    async def model_catalog():
-        await local_models.refresh()
-        return model_service.catalog()
+    async def model_catalog(rescan: bool = False):
+        await local_models.refresh(force=rescan)
+        return {**model_service.catalog(), "discovery": local_models.status}
 
     @app.put("/api/v1/models/providers")
     def save_model_provider(body: ProviderInput):
@@ -343,6 +344,13 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             raise HTTPException(404, str(error.args[0])) from error
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
+
+    @app.put("/api/v1/models/defaults/{kind}")
+    def set_capability_default(kind: str, body: DefaultModelInput):
+        try:
+            return model_service.set_capability(kind, body.alias)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @app.put("/api/v1/models/jev")
     def set_jev_model(body: JevModelInput):

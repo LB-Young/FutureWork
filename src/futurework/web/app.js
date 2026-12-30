@@ -448,6 +448,10 @@ function closeOverlays() {
 }
 
 function showSettingsModule(module) {
+  if (module === 'defaults') {
+    renderDefaults();
+    showDiscovery(modelCatalog.discovery || bootstrap.local_model_discovery);
+  }
   document.querySelectorAll('[data-settings-panel]').forEach((panel) => {
     panel.hidden = panel.dataset.settingsPanel !== module;
   });
@@ -554,6 +558,19 @@ function fillProviderForm() {
     ? `该平台下还有 ${dependentModels.length} 个模型，删除或迁移后才能删除平台。` : '删除平台不会清除 .env 中已有的密钥。';
 }
 
+function updateModelFields() {
+  const decision = $('#modelType').value === 'decision';
+  $('#modelOutput').disabled = $('#modelTools').disabled = decision;
+  $('#modelContext').placeholder = decision ? '32768' : '';
+}
+$('#modelType').addEventListener('change', updateModelFields);
+$('#modelProvider').addEventListener('change', () => {
+  if (modelCatalog.providers.find(p => p.id === $('#modelProvider').value)?.adapter === 'systemone') {
+    $('#modelType').value = 'decision';
+    updateModelFields();
+  }
+});
+
 function fillModelForm() {
   const item = modelCatalog.models.find((entry) => entry.alias === $('#modelChoice').value);
   $('#modelAlias').value = item?.alias || '';
@@ -567,9 +584,11 @@ function fillModelForm() {
   $('#modelOutput').value = configuredOutput ?? defaultOutput;
   $('#modelOutputHint').textContent = configuredOutput == null && Number.isInteger(item?.max_output_tokens) && item.max_output_tokens < defaultOutput
     ? `默认 ${defaultOutput} tokens，受上下文长度限制，当前实际使用 ${item.max_output_tokens} tokens。` : '';
-  $('#modelType').value = item?.model_type || 'text';
+  const decisionProvider = modelCatalog.providers.find(p => p.id === $('#modelProvider').value)?.adapter === 'systemone';
+  $('#modelType').value = item?.model_type || (decisionProvider ? 'decision' : 'text');
   $('#modelTools').checked = item?.supports_tools ?? true;
-  $('#modelDefaultStatus').textContent = `当前新建好友的默认模型：${modelCatalog.default_model}`;
+  updateModelFields();
+
   const usedBy = item?.used_by || [];
   $('#deleteModel').disabled = !item || usedBy.length > 0;
   $('#deleteModel').title = usedBy.length ? `正在使用：${usedBy.join('、')}` : '';
@@ -577,36 +596,80 @@ function fillModelForm() {
     ? `正在使用：${usedBy.join('、')}。请先更换模型，之后才能删除。` : '当前模型没有被使用，可以删除。';
 }
 
-function fillJevSettings() {
-  const { model, url } = modelCatalog.jev;
-  $('#jevModel').value = model;
-  $('#jevUrl').value = url;
-  const ids = new Set([model, 'tev1:0.8b']);
-  for (const item of modelCatalog.models) {
-    if (/^(ollama|lmstudio)/.test(item.provider) && /^(tev1|d[13]|clef|nimble|autotrust-jev|pplx-decider)/i.test(item.remote_id)) ids.add(item.remote_id);
-  }
-  $('#jevChoices').replaceChildren(...Array.from(ids, id => new Option(id, id)));
-  $('#jevStatus').textContent = modelCatalog.embedding_active
-    ? '当前使用向量排序。保存后将切换到 Jev 决策排序。' : `当前配置：${model}`;
+const abilityDefaults = [
+  ['language', '语言对话', '新建好友时预选，保留已有成员的配置', ['text', 'vision']],
+  ['decision', '决策模型', 'Swarm 成员排序 · System One', ['decision']],
+  ['image_understanding', '视觉理解', '分析图片和截图', ['vision']],
+  ['video_understanding', '视频理解', '分析视频抽取的画面', ['vision']],
+  ['image_generation', '图片生成', '根据描述生成图片', ['image_generation']],
+  ['image_edit', '图片编辑', '根据要求修改原图', ['image_edit']],
+  ['video_generation', '视频生成', '根据描述生成视频', ['video_generation']],
+];
+
+function showDiscovery(status) {
+  $('#scanStatus').textContent = 'Ollama · ' + status.ollama + '　LM Studio · ' + status.lmstudio;
 }
 
-async function saveJevSettings() {
-  const model = $('#jevModel').value.trim();
-  const url = $('#jevUrl').value.trim();
-  if (!model || !url) return showToast('请填写接口地址和决策模型 ID');
-  $('#saveJev').disabled = true;
+function renderDefaults() {
+  const root = $('#abilityDefaults');
+  root.replaceChildren();
+  for (const [kind, title, description, types] of abilityDefaults) {
+    const row = document.createElement('div');
+    row.className = 'ability-row';
+    row.innerHTML = `<div><label for="default-${kind}">${title}</label><small>${description}</small></div>
+      <select id="default-${kind}"></select><button class="quiet-button" type="button" aria-label="保存${title}">保存</button>`;
+    const select = row.querySelector('select');
+    const button = row.querySelector('button');
+    const models = modelCatalog.models.filter(m => types.includes(m.model_type));
+    let current = modelCatalog.defaults[kind];
+    if (kind === 'video_understanding') select.add(new Option('跟随视觉理解', ''));
+    if (kind === 'decision' && !current) {
+      const legacy = modelCatalog.jev;
+      const match = models.find(m => m.remote_id === legacy.model &&
+        modelCatalog.providers.some(p => p.id === m.provider && p.base_url.replace(/\/$/, '') + '/systemone' === legacy.url));
+      if (match && !modelCatalog.embedding_active) current = match.alias;
+      else select.add(new Option(modelCatalog.embedding_active ? '当前使用向量排序' : '当前配置 · ' + legacy.model, ''));
+    }
+    for (const m of models) {
+      const provider = m.provider.startsWith('ollama_discovered_') ? 'Ollama' :
+        m.provider.startsWith('lmstudio_discovered_') ? 'LM Studio' : m.provider;
+      select.add(new Option(provider + ' · ' + m.remote_id + (m.alias.includes('_auto_') ? '' : ' (' + m.alias + ')'), m.alias));
+    }
+    if (current && !models.some(m => m.alias === current)) select.add(new Option('不可用 · ' + current, current));
+    select.value = current;
+    button.disabled = !(kind === 'decision' && current && !modelCatalog.defaults.decision);
+    select.onchange = () => { button.disabled = select.value === modelCatalog.defaults[kind] || (!select.value && kind !== 'video_understanding'); };
+    button.onclick = async () => {
+      select.disabled = button.disabled = true;
+      try {
+        modelCatalog = await api('/models/defaults/' + kind, { method: 'PUT', body: JSON.stringify({ alias: select.value }) });
+        if (kind === 'language') bootstrap.default_model = select.value;
+        if (kind === 'decision') select.querySelector('option[value=""]')?.remove();
+        $('#settingsDefaultModel').textContent = modelCatalog.default_model;
+        fillModelForm();
+        showToast(title + '默认模型已保存');
+      } catch (error) { showToast(error.message); }
+      finally { select.disabled = false; select.onchange(); }
+    };
+    root.append(row);
+  }
+}
+
+async function scanModels() {
+  $('#scanModels').disabled = true;
   try {
-    modelCatalog = await api('/models/jev', { method: 'PUT', body: JSON.stringify({ model, url }) });
-    fillJevSettings();
-    showToast('决策模型已保存，下次 Swarm 调度生效');
+    modelCatalog = await api('/models/config?rescan=true');
+    await refresh({ includeMessages: false });
+    renderModelManager($('#providerChoice').value, $('#modelChoice').value);
+    renderDefaults();
+    showDiscovery(bootstrap.local_model_discovery);
   } catch (error) { showToast(error.message); }
-  finally { $('#saveJev').disabled = false; }
+  finally { $('#scanModels').disabled = false; }
 }
 
 async function openSettingsPage() {
   try {
-    modelCatalog = await api('/models/config');
-    fillJevSettings();
+    modelCatalog = await api('/models/config?rescan=true');
     renderModelManager();
     closeOverlays();
     $('#settingsPage').hidden = false;
@@ -644,18 +707,19 @@ async function deleteProviderSettings() {
 async function saveModelSettings() {
   const alias = $('#modelAlias').value.trim();
   const item = modelCatalog.models.find((entry) => entry.alias === alias);
+  const decision = $('#modelType').value === 'decision';
   const output = Number($('#modelOutput').value);
   const inherited = (!item || ('configured_output_tokens' in item && item.configured_output_tokens == null))
     && output === modelCatalog.default_output_tokens;
   try {
     modelCatalog = await api('/models/aliases', { method: 'PUT', body: JSON.stringify({
       alias, provider: $('#modelProvider').value, remote_id: $('#modelRemoteId').value.trim(),
-      context_window: Number($('#modelContext').value), max_output_tokens: inherited ? null : output,
-      supports_tools: $('#modelTools').checked, model_type: $('#modelType').value
+      context_window: Number($('#modelContext').value) || (decision ? 32768 : 0), max_output_tokens: inherited || decision ? null : output,
+      supports_tools: !decision && $('#modelTools').checked, model_type: $('#modelType').value
     }) });
     await refresh({ includeMessages: false });
     renderModelManager($('#providerChoice').value, alias);
-    showToast('模型配置已保存，可在好友能力配置中使用');
+    showToast('模型已保存，可在「默认模型」中按能力选择');
   } catch (error) { showToast(error.message); }
 }
 
@@ -668,17 +732,6 @@ async function deleteModelSettings() {
     await refresh({ includeMessages: false });
     renderModelManager(provider);
     showToast('模型已删除');
-  } catch (error) { showToast(error.message); }
-}
-
-async function setDefaultModelSettings() {
-  const alias = $('#modelChoice').value;
-  if (!alias) return showToast('请先保存或选择一个模型');
-  try {
-    modelCatalog = await api('/models/default', { method: 'PUT', body: JSON.stringify({ alias }) });
-    fillModelForm();
-    $('#settingsDefaultModel').textContent = alias;
-    showToast('默认模型已更新，新建好友将使用此模型');
   } catch (error) { showToast(error.message); }
 }
 
@@ -769,7 +822,7 @@ function newAgentSelections() {
 function renderNewAgentCapabilities() {
   $('#newAgentModel').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(bootstrap.model_labels?.[model] || model)}</option>`).join('');
   const newAgentModel = $('#newAgentModel');
-  const preferred = modelCatalog?.default_model || bootstrap.assistant.model;
+  const preferred = modelCatalog?.default_model || bootstrap.default_model || bootstrap.assistant.model;
   newAgentModel.value = bootstrap.models.includes(preferred) ? preferred : bootstrap.models[0] || '';
   if (!newAgentModel.value) newAgentModel.add(new Option('暂无可用模型', ''));
   const defaults = new Set(['calculator', 'read_file', 'find_files', 'search_file_contents', 'load_skill']);
@@ -1033,9 +1086,9 @@ $('#saveProvider').addEventListener('click', saveProviderSettings);
 $('#deleteProvider').addEventListener('click', deleteProviderSettings);
 $('#saveModel').addEventListener('click', saveModelSettings);
 $('#deleteModel').addEventListener('click', deleteModelSettings);
-$('#jevBack').addEventListener('click', closeSettingsPage);
-$('#saveJev').addEventListener('click', saveJevSettings);
-$('#setDefaultModel').addEventListener('click', setDefaultModelSettings);
+$('#defaultsBack').addEventListener('click', closeSettingsPage);
+$('#scanModels').addEventListener('click', scanModels);
+
 $('#closeModelModal').addEventListener('click', closeSettingsPage);
 $('#closeDrawer').addEventListener('click', closeOverlays);
 $('#overlay').addEventListener('click', closeOverlays);
