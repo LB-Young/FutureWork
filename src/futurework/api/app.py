@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import binascii
+import hashlib
 import json
 import re
 from contextlib import asynccontextmanager, suppress
@@ -591,5 +592,18 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     if include_web:
+        @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+        @app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+        def web_index():
+            # Recompute on navigation so a running server also picks up local edits.
+            def versioned_asset(match):
+                path = match.group(2)
+                digest = hashlib.sha256((WEB_DIRECTORY / path).read_bytes()).hexdigest()[:16]
+                return f'{match.group(1)}"{path}?v={digest}"'
+
+            template = (WEB_DIRECTORY / "index.html").read_text(encoding="utf-8")
+            html = re.sub(r'(src=|href=)"([\w/-]+(?:\.[\w-]+)*\.(?:css|js))"', versioned_asset, template)
+            return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
         app.mount("/", StaticFiles(directory=str(WEB_DIRECTORY), html=True), name="frontend")
     return app
