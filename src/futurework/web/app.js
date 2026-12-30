@@ -74,16 +74,30 @@ const avatar = (item, className = '') => `<span class="avatar ${className}" styl
 
 let running = new Set();
 let groupSpeakers = {};
+let lastSpeaker = null;
 
 function updateGroupSpeaker() {
   const node = $('#chatTitle .group-speaker');
-  if (!node) return;
+  if (!node) {
+    lastSpeaker = null;
+    return;
+  }
   const names = running.has(selected) ? groupSpeakers[selected] : null;
   const label = Array.isArray(names) ? names.join('、') : '';
   if (node.textContent !== label) {
     node.textContent = label;
     node.title = label;
+    node.getAnimations().forEach(animation => animation.cancel());
+    if (label && runState(selected) === 'running' &&
+        (lastSpeaker?.id !== selected || lastSpeaker.label !== label) &&
+        !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      node.animate([
+        { backgroundColor: '#86e6ca', boxShadow: '0 0 0 3px #44c9a43d' },
+        { backgroundColor: '#e0f8ef', boxShadow: '0 0 0 0 transparent' }
+      ], { duration: 850, easing: 'ease-out' });
+    }
   }
+  lastSpeaker = label ? { id: selected, label } : null;
 }
 let activityKnown = false;
 let snapshotRequest = 0;

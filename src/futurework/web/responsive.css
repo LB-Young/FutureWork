@@ -136,6 +136,24 @@
 .run-state[data-state=waiting]::before{background:#dd9027}
 #chatTitle .group-speaker{display:inline-block;vertical-align:middle;max-width:min(12em,18vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:7px;color:#007461;font-size:12px;font-weight:600}
 #chatTitle .group-speaker:empty{display:none}
+#chatTitle [data-state=running] + .group-speaker{
+  padding:2px 9px;line-height:18px;max-width:calc(min(12em,18vw) + 38px);
+  border-radius:12px;background:#e0f8ef;color:#005e50;font-weight:700;
+}
+#chatTitle [data-state=running] + .group-speaker::before{
+  content:"";display:inline-block;vertical-align:middle;width:13px;height:14px;margin:-2px 6px 0 0;
+  --bar:linear-gradient(#00846b,#00846b);
+  background:var(--bar) left center,var(--bar) center,var(--bar) right center;
+  background-repeat:no-repeat;background-size:3px 6px,3px 13px,3px 8px;
+}
+@media (prefers-reduced-motion:no-preference){
+  #chatTitle [data-state=running] + .group-speaker::before{animation:speaker-wave 1.2s ease-in-out infinite}
+}
+@keyframes speaker-wave{
+  0%,100%{background-size:3px 6px,3px 13px,3px 8px}
+  33%{background-size:3px 9px,3px 5px,3px 14px}
+  66%{background-size:3px 14px,3px 9px,3px 5px}
+}
 #chatTitle .run-state{margin-left:7px;padding:2px 9px;border-radius:12px;background:#f0f4f2}
 #chatTitle .run-state:is([data-state=running],[data-state=sending]){background:#dff6ee}
 #chatTitle .run-state[data-state=waiting]{background:#fff1d8}
