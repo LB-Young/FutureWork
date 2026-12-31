@@ -46,7 +46,7 @@ class HttpBackend:
     async def run_detailed(self, request: AgentRequest) -> AgentBackendResult:
         """Return the display answer plus the untrimmed HTTP response body."""
         payload = self.trace_input(request)
-        async with httpx.AsyncClient(timeout=self.profile.get("timeout_seconds", 120),
+        async with httpx.AsyncClient(timeout=self.profile.get("timeout_seconds", 1800),
                                      follow_redirects=False) as client:
             response = await client.post(self.endpoint, json=payload, headers=self._headers())
             response.raise_for_status()

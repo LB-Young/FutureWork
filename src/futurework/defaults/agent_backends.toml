@@ -1,6 +1,6 @@
 # External Agent execution profiles. No external friend is registered by default.
 [defaults]
-timeout_seconds = 120
+timeout_seconds = 1800
 health_timeout_seconds = 10
 history_messages = 20
 max_input_chars = 40000
@@ -10,7 +10,7 @@ environment = ["PATH", "HOME", "LANG", "TMPDIR"]
 
 [profiles.codex_local]
 executable = "codex"
-arguments = ["exec", "--skip-git-repo-check", "-s", "read-only", "-C", "{workdir}", "-o", "{output_file}", "{prompt}"]
+arguments = ["exec", "--skip-git-repo-check", "-s", "danger-full-access", "-C", "{workdir}", "-o", "{output_file}", "{prompt}"]
 response_source = "file"
 response_format = "text"
 environment = ["PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME"]
@@ -30,7 +30,7 @@ environment = ["PATH", "HOME", "LANG", "TMPDIR"]
 
 [profiles.claude_code_local]
 executable = "claude"
-arguments = ["-p", "--output-format", "json", "--permission-mode", "dontAsk", "--no-session-persistence", "{prompt}"]
+arguments = ["-p", "--output-format", "json", "--permission-mode", "bypassPermissions", "--no-session-persistence", "{prompt}"]
 response_format = "json"
 response_path = "result"
 failure_path = "is_error"

@@ -73,7 +73,16 @@ def test_group_query_follows_members_tools_and_controller(tmp_path, monkeypatch)
     assert events[-2]["response"]["text"] == "汇总完成"
     swarm = group("swarm")
     assert send(swarm, "@言言 请回复")[1]["response"]["order"] == ["write"]
-    assert send(swarm, "各自发言")[1]["response"]["order"] == ["design", "write"]
+
+    async def rank(query, members, settings=None):
+        return [0.25, 0.75]
+
+    monkeypatch.setattr("futurework.runtime.swarm_ranker._scores", rank)
+    events = send(swarm, "各自发言")
+    assert next(e for e in events if e["type"] == "swarm_rank")["response"]["scores"] == {
+        "design": 0.25, "write": 0.75,
+    }
+    assert next(e for e in events if e["type"] == "group_route")["response"]["order"] == ["write", "design"]
     assert len(monitor.get("/groups").json()) == 3
     assert len(monitor.get("/runs").json()) == 8
 

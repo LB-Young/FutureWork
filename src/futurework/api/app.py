@@ -28,6 +28,7 @@ from futurework.contexts.types import ScopeKey
 from futurework.home import ensure_home
 from futurework.runtime.run_params import RunParams
 from futurework.runtime.task_runtime import RequestConflict, TaskRuntime
+from futurework.services.execution_modes import execution_modes
 from futurework.services.agent_service import AgentService, AgentServiceError
 from futurework.services.group_service import GroupService, GroupServiceError
 from futurework.services.message_service import MessageService
@@ -87,6 +88,11 @@ class ModelConfigInput(BaseModel):
     max_output_tokens: int | None
     supports_tools: bool = True
     model_type: str = "text"
+
+
+class JevModelInput(BaseModel):
+    model: str = Field(min_length=1, max_length=256)
+    url: str = Field(min_length=1, max_length=500)
 
 
 class DefaultModelInput(BaseModel):
@@ -285,7 +291,8 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         return {
             "agents": [{**agent, "extensions": config["agent_extensions"].get(agent["id"], {}), "execution_kind": config["agent_execution"].get(agent["id"], {}).get("kind", "native")}
                        for agent in database.agents()], "assistant": agent_service.assistant(), "groups": database.groups(),
-            "ui": config["ui"], "models": config["model"]["available_models"],
+            "ui": config["ui"], "default_model": config["model"]["default_model"],
+            "models": [a for a, m in config["models"]["models"].items() if m.get("model_type", "text") in {"text", "vision"}],
             "model_labels": {alias: ("Ollama · " + model["remote_id"] if alias.startswith("ollama_auto_") else
                                      "LM Studio · " + model["remote_id"] if alias.startswith("lmstudio_auto_") else alias)
                              for alias, model in config["models"]["models"].items()},
@@ -300,9 +307,9 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         }
 
     @app.get("/api/v1/models/config")
-    async def model_catalog():
-        await local_models.refresh()
-        return model_service.catalog()
+    async def model_catalog(rescan: bool = False):
+        await local_models.refresh(force=rescan)
+        return {**model_service.catalog(), "discovery": local_models.status}
 
     @app.put("/api/v1/models/providers")
     def save_model_provider(body: ProviderInput):
@@ -339,6 +346,20 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
 
+    @app.put("/api/v1/models/defaults/{kind}")
+    def set_capability_default(kind: str, body: DefaultModelInput):
+        try:
+            return model_service.set_capability(kind, body.alias)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.put("/api/v1/models/jev")
+    def set_jev_model(body: JevModelInput):
+        try:
+            return model_service.set_jev(body.model, body.url)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
     @app.put("/api/v1/models/default")
     def set_default_model(body: DefaultModelInput):
         try:
@@ -368,6 +389,26 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
         if not result:
             raise HTTPException(404, "agent not found")
         return {**result, "extensions": config["agent_extensions"].get(agent_id, {})}
+
+    @app.get("/api/v1/agents/{agent_id}/execution-mode")
+    def read_mode(agent_id: str):
+        if not database.agent(agent_id):
+            raise HTTPException(404, "agent not found")
+        try:
+            return execution_modes(config, config_store, agent_id)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.put("/api/v1/agents/{agent_id}/execution-mode")
+    def update_mode(agent_id: str, body: dict[str, str]):
+        if not database.agent(agent_id):
+            raise HTTPException(404, "agent not found")
+        try:
+            if not body or body.keys() - {"mode", "model"}:
+                raise ValueError("请指定执行模式或模型")
+            return execution_modes(config, config_store, agent_id, body.get("mode"), body.get("model"))
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @app.get("/api/v1/agents/{agent_id}/health")
     async def agent_health(agent_id: str):
@@ -568,11 +609,16 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
             idle = 0.0
             previous = None
             previous_speakers = None
+            previous_progress = None
             while not await request.is_disconnected():
                 active = sorted(agent_runtime.active)
                 if active != previous:
                     previous = active
                     yield f"event: activity.snapshot\ndata: {json.dumps(active)}\n\n"
+                progress = agent_runtime.execution_snapshot()
+                if progress != previous_progress:
+                    previous_progress = progress
+                    yield f"event: execution.progress\ndata: {json.dumps(progress)}\n\n"
                 speakers = task_runtime.team.active_speakers()
                 if speakers != previous_speakers:
                     previous_speakers = speakers

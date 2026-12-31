@@ -230,6 +230,11 @@ def test_approval_updates_agent_toml(tmp_path):
 
 
 def test_swarm_and_controlled_group_replies(tmp_path, monkeypatch):
+    async def equal_scores(query, members, settings=None):
+        return [0.5] * len(members)
+
+    monkeypatch.setattr("futurework.runtime.swarm_ranker._scores", equal_scores)
+
     async def fake_respond(self, agent, history, scope=None):
         if agent["id"] == "assistant":
             return "NO_SUMMARY" if "汇报本轮" in history[-1]["text"] else '{"action":"delegate","agent_id":"design"}'

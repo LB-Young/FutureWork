@@ -18,7 +18,7 @@ class VideoGateway:
         self.config = config
         self.settings = config["media"]
         self.root = (Path(config["home"]) / "workspace").resolve()
-        self.vision = vision or VisionGateway(config)
+        self.vision = vision or VisionGateway(config, video=True)
 
     def _source(self, source: str) -> Path:
         path = (self.root / source).resolve()

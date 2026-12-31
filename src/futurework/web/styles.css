@@ -94,3 +94,23 @@
 .danger-button{border:1px solid #e7c7c1;background:#fff;color:#ad5345;border-radius:10px;padding:10px 16px;font-size:12px;font-weight:700}
 .danger-button:hover:not(:disabled){background:#fff3f1;border-color:#cb8a7d}
 .danger-button:disabled{opacity:.48;cursor:not-allowed}
+
+.default-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.default-toolbar button:last-child{margin-left:auto}
+#abilityDefaults{border:1px solid #dfe9e1;border-radius:16px;background:#fff;margin-bottom:18px}
+.ability-row{display:grid;grid-template-columns:minmax(175px,1fr) minmax(0,1.4fr) auto;gap:18px;align-items:center;padding:20px 22px}
+.ability-row+.ability-row{border-top:1px solid #e7eee9}
+.ability-row label{font-weight:600;font-size:15px}
+.ability-row small{display:block;margin-top:5px;color:#62796e;font-size:12px}
+.ability-row select{width:100%;min-width:0;border:1px solid #dbe7df;background:#fafcfb;color:inherit;border-radius:9px;padding:10px;font-size:13px}
+.ability-row button:disabled{opacity:.45;cursor:default}
+@media(max-width:850px){.ability-row{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:16px}.ability-row>div{grid-column:1/-1}.default-toolbar button:last-child{margin-left:0}}
+
+#executionProgress { color:#236d5c; background:#eef7f3; font-size:13px; padding:8px 14px; margin-bottom:8px; border-radius:10px; white-space:pre-line; max-height:90px; overflow:auto; overflow-wrap:anywhere }
+.task-card.task-info { display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+.task-info [data-status="failed"], #externalConnectionNote .mode-warning { color:#a54b21 }
+#externalConnectionNote p { overflow-wrap:anywhere; margin:12px 0; line-height:1.6 }
+#externalConnectionNote button:disabled { opacity:.5; cursor:default }
+#externalConnectionNote h3 { margin:20px 0 10px }
+#externalConnectionNote input { width:100%; margin-top:10px; padding:12px; border:1px solid #d5e4dc; border-radius:10px; font:inherit }
+#externalConnectionNote input[hidden] { display:none }

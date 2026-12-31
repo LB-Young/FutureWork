@@ -73,6 +73,20 @@ const itemById = (id) => [...agents, ...groups].find((item) => item.id === id);
 const avatar = (item, className = '') => `<span class="avatar ${className}" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</span>`;
 
 let running = new Set();
+let progress = [];
+const taskLabels = { running: '执行中', completed: '已完成', failed: '执行失败', cancelled: '已取消' };
+
+function renderProgress() {
+  const node = $('#executionProgress');
+  const lines = progress.filter(p => p.agent_id === selected || selected === 'assistant').map(p => {
+    const name = p.agent_id === 'assistant' ? bootstrap.ui.assistant_name : itemById(p.agent_id)?.name || p.agent_id;
+    const limit = p.timeout_seconds ? ` / ${p.timeout_seconds} 秒` : '';
+    const output = p.output_bytes == null ? '' : ` · 已接收 ${p.output_bytes} 字节`;
+    return `${name} · ${p.stage} · 已用 ${p.elapsed_seconds} 秒${limit}${output}`;
+  });
+  node.hidden = !lines.length;
+  node.textContent = lines.join('\n');
+}
 let groupSpeakers = {};
 let lastSpeaker = null;
 
@@ -119,6 +133,7 @@ function statusLabel(id) {
 
 function updateStatuses() {
   if (!bootstrap) return;
+  renderProgress();
   updateCompactButton();
   document.querySelectorAll('[data-run]').forEach((node) => {
     const state = runState(node.dataset.run);
@@ -326,7 +341,8 @@ function renderChat() {
     const face = assistant || message.speaker === bootstrap.ui.assistant_name
       ? '<div class="avatar assistant-avatar">✦</div>' : avatar(speakerAgent || item);
     const approvalCard = message.approval ? `<div class="task-card"><span class="task-card-label">待我审批</span><h4>${escapeHtml(message.approval_description)}</h4><button class="approve-action" data-approval="${message.approval_id}" data-decision="approve">批准</button><button class="approve-action" data-approval="${message.approval_id}" data-decision="reject" style="margin-left:15px;color:#a08373">拒绝</button></div>` : '';
-    const taskCard = message.task_id && !own ? `<div class="task-card"><span class="task-card-label">任务已记录</span><button class="task-action" data-task="${escapeHtml(message.task_id)}">查看任务分派</button><button class="task-cancel" data-task="${escapeHtml(message.task_id)}">终止任务</button></div>` : '';
+    const cancel = message.task_status === 'running' ? `<button class="task-cancel" data-task="${escapeHtml(message.task_id)}">终止任务</button>` : '';
+    const taskCard = message.task_id && !own ? `<div class="task-card task-info"><span class="task-card-label" data-status="${escapeHtml(message.task_status || '')}">${taskLabels[message.task_status] || '任务已记录'}</span><button class="task-action" data-task="${escapeHtml(message.task_id)}">查看任务分派</button>${cancel}</div>` : '';
     const deliveryCard = message.deliveryError ? `<div class="delivery-error">发送状态尚未确认 <button class="retry-message" data-message="${escapeHtml(message.client_message_id)}">用同一消息 ID 重试</button></div>` : '';
     return `<div class="message-row ${own ? 'mine' : message === latestReply ? 'latest-reply' : ''}">${own ? '' : face}<div><div class="message-meta">${escapeHtml(message.speaker)} · ${formatTime(message.created_at)}</div><div class="bubble"><div class="message-content">${renderMessageText(message.text)}</div>${approvalCard}${taskCard}${deliveryCard}</div></div></div>`;
   }).join('');
@@ -448,6 +464,10 @@ function closeOverlays() {
 }
 
 function showSettingsModule(module) {
+  if (module === 'defaults') {
+    renderDefaults();
+    showDiscovery(modelCatalog.discovery || bootstrap.local_model_discovery);
+  }
   document.querySelectorAll('[data-settings-panel]').forEach((panel) => {
     panel.hidden = panel.dataset.settingsPanel !== module;
   });
@@ -554,6 +574,19 @@ function fillProviderForm() {
     ? `该平台下还有 ${dependentModels.length} 个模型，删除或迁移后才能删除平台。` : '删除平台不会清除 .env 中已有的密钥。';
 }
 
+function updateModelFields() {
+  const decision = $('#modelType').value === 'decision';
+  $('#modelOutput').disabled = $('#modelTools').disabled = decision;
+  $('#modelContext').placeholder = decision ? '32768' : '';
+}
+$('#modelType').addEventListener('change', updateModelFields);
+$('#modelProvider').addEventListener('change', () => {
+  if (modelCatalog.providers.find(p => p.id === $('#modelProvider').value)?.adapter === 'systemone') {
+    $('#modelType').value = 'decision';
+    updateModelFields();
+  }
+});
+
 function fillModelForm() {
   const item = modelCatalog.models.find((entry) => entry.alias === $('#modelChoice').value);
   $('#modelAlias').value = item?.alias || '';
@@ -567,9 +600,11 @@ function fillModelForm() {
   $('#modelOutput').value = configuredOutput ?? defaultOutput;
   $('#modelOutputHint').textContent = configuredOutput == null && Number.isInteger(item?.max_output_tokens) && item.max_output_tokens < defaultOutput
     ? `默认 ${defaultOutput} tokens，受上下文长度限制，当前实际使用 ${item.max_output_tokens} tokens。` : '';
-  $('#modelType').value = item?.model_type || 'text';
+  const decisionProvider = modelCatalog.providers.find(p => p.id === $('#modelProvider').value)?.adapter === 'systemone';
+  $('#modelType').value = item?.model_type || (decisionProvider ? 'decision' : 'text');
   $('#modelTools').checked = item?.supports_tools ?? true;
-  $('#modelDefaultStatus').textContent = `当前新建好友的默认模型：${modelCatalog.default_model}`;
+  updateModelFields();
+
   const usedBy = item?.used_by || [];
   $('#deleteModel').disabled = !item || usedBy.length > 0;
   $('#deleteModel').title = usedBy.length ? `正在使用：${usedBy.join('、')}` : '';
@@ -577,9 +612,80 @@ function fillModelForm() {
     ? `正在使用：${usedBy.join('、')}。请先更换模型，之后才能删除。` : '当前模型没有被使用，可以删除。';
 }
 
+const abilityDefaults = [
+  ['language', '语言对话', '新建好友时预选，保留已有成员的配置', ['text', 'vision']],
+  ['decision', '决策模型', 'Swarm 成员排序 · System One', ['decision']],
+  ['image_understanding', '视觉理解', '分析图片和截图', ['vision']],
+  ['video_understanding', '视频理解', '分析视频抽取的画面', ['vision']],
+  ['image_generation', '图片生成', '根据描述生成图片', ['image_generation']],
+  ['image_edit', '图片编辑', '根据要求修改原图', ['image_edit']],
+  ['video_generation', '视频生成', '根据描述生成视频', ['video_generation']],
+];
+
+function showDiscovery(status) {
+  $('#scanStatus').textContent = 'Ollama · ' + status.ollama + '　LM Studio · ' + status.lmstudio;
+}
+
+function renderDefaults() {
+  const root = $('#abilityDefaults');
+  root.replaceChildren();
+  for (const [kind, title, description, types] of abilityDefaults) {
+    const row = document.createElement('div');
+    row.className = 'ability-row';
+    row.innerHTML = `<div><label for="default-${kind}">${title}</label><small>${description}</small></div>
+      <select id="default-${kind}"></select><button class="quiet-button" type="button" aria-label="保存${title}">保存</button>`;
+    const select = row.querySelector('select');
+    const button = row.querySelector('button');
+    const models = modelCatalog.models.filter(m => types.includes(m.model_type));
+    let current = modelCatalog.defaults[kind];
+    if (kind === 'video_understanding') select.add(new Option('跟随视觉理解', ''));
+    if (kind === 'decision' && !current) {
+      const legacy = modelCatalog.jev;
+      const match = models.find(m => m.remote_id === legacy.model &&
+        modelCatalog.providers.some(p => p.id === m.provider && p.base_url.replace(/\/$/, '') + '/systemone' === legacy.url));
+      if (match && !modelCatalog.embedding_active) current = match.alias;
+      else select.add(new Option(modelCatalog.embedding_active ? '当前使用向量排序' : '当前配置 · ' + legacy.model, ''));
+    }
+    for (const m of models) {
+      const provider = m.provider.startsWith('ollama_discovered_') ? 'Ollama' :
+        m.provider.startsWith('lmstudio_discovered_') ? 'LM Studio' : m.provider;
+      select.add(new Option(provider + ' · ' + m.remote_id + (m.alias.includes('_auto_') ? '' : ' (' + m.alias + ')'), m.alias));
+    }
+    if (current && !models.some(m => m.alias === current)) select.add(new Option('不可用 · ' + current, current));
+    select.value = current;
+    button.disabled = !(kind === 'decision' && current && !modelCatalog.defaults.decision);
+    select.onchange = () => { button.disabled = select.value === modelCatalog.defaults[kind] || (!select.value && kind !== 'video_understanding'); };
+    button.onclick = async () => {
+      select.disabled = button.disabled = true;
+      try {
+        modelCatalog = await api('/models/defaults/' + kind, { method: 'PUT', body: JSON.stringify({ alias: select.value }) });
+        if (kind === 'language') bootstrap.default_model = select.value;
+        if (kind === 'decision') select.querySelector('option[value=""]')?.remove();
+        $('#settingsDefaultModel').textContent = modelCatalog.default_model;
+        fillModelForm();
+        showToast(title + '默认模型已保存');
+      } catch (error) { showToast(error.message); }
+      finally { select.disabled = false; select.onchange(); }
+    };
+    root.append(row);
+  }
+}
+
+async function scanModels() {
+  $('#scanModels').disabled = true;
+  try {
+    modelCatalog = await api('/models/config?rescan=true');
+    await refresh({ includeMessages: false });
+    renderModelManager($('#providerChoice').value, $('#modelChoice').value);
+    renderDefaults();
+    showDiscovery(bootstrap.local_model_discovery);
+  } catch (error) { showToast(error.message); }
+  finally { $('#scanModels').disabled = false; }
+}
+
 async function openSettingsPage() {
   try {
-    modelCatalog = await api('/models/config');
+    modelCatalog = await api('/models/config?rescan=true');
     renderModelManager();
     closeOverlays();
     $('#settingsPage').hidden = false;
@@ -617,18 +723,19 @@ async function deleteProviderSettings() {
 async function saveModelSettings() {
   const alias = $('#modelAlias').value.trim();
   const item = modelCatalog.models.find((entry) => entry.alias === alias);
+  const decision = $('#modelType').value === 'decision';
   const output = Number($('#modelOutput').value);
   const inherited = (!item || ('configured_output_tokens' in item && item.configured_output_tokens == null))
     && output === modelCatalog.default_output_tokens;
   try {
     modelCatalog = await api('/models/aliases', { method: 'PUT', body: JSON.stringify({
       alias, provider: $('#modelProvider').value, remote_id: $('#modelRemoteId').value.trim(),
-      context_window: Number($('#modelContext').value), max_output_tokens: inherited ? null : output,
-      supports_tools: $('#modelTools').checked, model_type: $('#modelType').value
+      context_window: Number($('#modelContext').value) || (decision ? 32768 : 0), max_output_tokens: inherited || decision ? null : output,
+      supports_tools: !decision && $('#modelTools').checked, model_type: $('#modelType').value
     }) });
     await refresh({ includeMessages: false });
     renderModelManager($('#providerChoice').value, alias);
-    showToast('模型配置已保存，可在好友能力配置中使用');
+    showToast('模型已保存，可在「默认模型」中按能力选择');
   } catch (error) { showToast(error.message); }
 }
 
@@ -644,15 +751,84 @@ async function deleteModelSettings() {
   } catch (error) { showToast(error.message); }
 }
 
-async function setDefaultModelSettings() {
-  const alias = $('#modelChoice').value;
-  if (!alias) return showToast('请先保存或选择一个模型');
+async function showExecutionMode(agent, note) {
+  note.textContent = '正在读取执行配置…';
+  const path = `/agents/${encodeURIComponent(agent.id)}/execution-mode`;
   try {
-    modelCatalog = await api('/models/default', { method: 'PUT', body: JSON.stringify({ alias }) });
-    fillModelForm();
-    $('#settingsDefaultModel').textContent = alias;
-    showToast('默认模型已更新，新建好友将使用此模型');
-  } catch (error) { showToast(error.message); }
+    const data = await api(path, { cache: 'no-store' });
+    if (settingsAgent !== agent) return;
+    note.innerHTML = '<h3>执行模式</h3>';
+    const timeout = data.timeout_seconds % 60 ? data.timeout_seconds + ' 秒' : data.timeout_seconds / 60 + ' 分钟';
+    const info = document.createElement('p');
+    info.textContent = '执行超时 · ' + timeout;
+    if (!data.models) {
+      note.append('此执行器自行管理权限。连接参数请在 ~/.FutureWork/agent_backends.toml 中配置。', info);
+      return;
+    }
+    const select = document.createElement('select');
+    select.id = 'executionMode';
+    select.setAttribute('aria-label', '执行模式');
+    for (const [mode, label] of Object.entries(data.options)) select.add(new Option(label, mode));
+    if (!data.mode) {
+      select.add(new Option('由执行器管理权限', ''));
+      select.disabled = true;
+    }
+    select.value = data.mode || '';
+    const hint = document.createElement('p');
+    const describe = () => {
+      const full = ['danger-full-access', 'bypassPermissions'].includes(select.value);
+      hint.textContent = full ? '可在当前系统账户权限内读写文件、执行命令，无需逐次审批。仅分派可信任务。'
+        : select.value === 'workspace-write' ? '工作区：' + data.workdir
+        : '遵循所选模式的权限限制。普通 CLI 无法转发交互审批。';
+      hint.hidden = !data.mode;
+      hint.className = full ? 'mode-warning' : '';
+    };
+    describe();
+    const title = document.createElement('h3');
+    title.textContent = '模型';
+    const model = document.createElement('select');
+    model.id = 'externalModel';
+    model.setAttribute('aria-label', '外接模型');
+    model.add(new Option('跟随执行器默认模型', ''));
+    for (const id of new Set([data.model, ...data.models])) {
+      if (id) model.add(new Option(id, id));
+    }
+    model.add(new Option('自定义模型 ID…', '*'));
+    model.value = data.model;
+    const custom = document.createElement('input');
+    custom.placeholder = '输入执行器支持的模型 ID';
+    custom.setAttribute('aria-label', '自定义模型 ID');
+    custom.maxLength = 200;
+    const modelId = () => model.value === '*' ? custom.value.trim() : model.value;
+    const save = document.createElement('button');
+    save.className = 'primary-button';
+    save.textContent = '保存配置';
+    const changed = () => {
+      describe();
+      custom.hidden = model.value !== '*';
+      save.disabled = (!custom.hidden && !modelId()) ||
+        (select.value === (data.mode || '') && modelId() === data.model);
+    };
+    select.onchange = model.onchange = custom.oninput = changed;
+    changed();
+    save.onclick = async () => {
+      const body = {};
+      if (data.mode && select.value !== data.mode) body.mode = select.value;
+      if (modelId() !== data.model) body.model = modelId();
+      save.disabled = select.disabled = model.disabled = custom.disabled = true;
+      try {
+        Object.assign(data, await api(path, { method: 'PUT', body: JSON.stringify(body) }));
+        showToast(agent.name + ' 配置已保存，下次执行生效');
+      } catch (error) { showToast(error.message); }
+      finally {
+        select.disabled = !data.mode;
+        model.disabled = custom.disabled = false;
+        changed();
+      }
+    };
+    info.textContent += ` · 保存后对使用 ${data.profile} 的新任务生效`;
+    note.append(select, hint, title, model, custom, info, save);
+  } catch (error) { if (settingsAgent === agent) note.textContent = error.message; }
 }
 
 function openSettings() {
@@ -672,7 +848,7 @@ function openSettings() {
     $('#settingsDrawer .drawer-body').append(note);
   }
   note.hidden = !external;
-  if (external) note.textContent = `${agent.name} 自行管理模型、工具和操作权限。FutureWork 负责分派任务并展示结果；连接参数请在 ~/.FutureWork/agent_backends.toml 中配置。普通 CLI 接入无法转发内部审批，实际操作权限以该执行器自身配置为准；支持 JSONL 审批协议的进程可在这里请求审批。`;
+  if (external) void showExecutionMode(agent, note);
   $('#drawerTitle').textContent = `${agent.name}的能力配置`;
   $('#drawerAgentName').textContent = agent.name;
   $('#drawerAgentRole').textContent = agent.role;
@@ -742,7 +918,7 @@ function newAgentSelections() {
 function renderNewAgentCapabilities() {
   $('#newAgentModel').innerHTML = bootstrap.models.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(bootstrap.model_labels?.[model] || model)}</option>`).join('');
   const newAgentModel = $('#newAgentModel');
-  const preferred = modelCatalog?.default_model || bootstrap.assistant.model;
+  const preferred = modelCatalog?.default_model || bootstrap.default_model || bootstrap.assistant.model;
   newAgentModel.value = bootstrap.models.includes(preferred) ? preferred : bootstrap.models[0] || '';
   if (!newAgentModel.value) newAgentModel.add(new Option('暂无可用模型', ''));
   const defaults = new Set(['calculator', 'read_file', 'find_files', 'search_file_contents', 'load_skill']);
@@ -833,7 +1009,7 @@ async function viewTask(taskId) {
   try {
     const task = await api(`/tasks/${taskId}`);
     const names = task.steps.map((step) => `${step.title}：${itemById(step.agent_id)?.name || '未知 Agent'}`).join('；');
-    showToast(`任务状态：${task.status}。${names}`);
+    showToast(`任务状态：${taskLabels[task.status] || task.status}。${names}`);
   } catch (error) { showToast(error.message); }
 }
 
@@ -858,6 +1034,10 @@ function connectEvents() {
   eventSource?.close();
   eventSource = new EventSource(`${clientConfig.apiBase}/events?after=${lastSequence}`);
   eventSource.addEventListener('activity.snapshot', (event) => applySnapshot(JSON.parse(event.data)));
+  eventSource.addEventListener('execution.progress', (event) => {
+    progress = JSON.parse(event.data);
+    renderProgress();
+  });
   eventSource.addEventListener('group.speakers', (event) => {
     groupSpeakers = JSON.parse(event.data);
     updateGroupSpeaker();
@@ -873,6 +1053,8 @@ function connectEvents() {
   }
   eventSource.onerror = () => {
     eventSource.close();
+    progress = [];
+    renderProgress();
     groupSpeakers = {};
     updateGroupSpeaker();
     reconnectTimer = setTimeout(connectEvents, clientConfig.eventReconnectMs);
@@ -1006,7 +1188,9 @@ $('#saveProvider').addEventListener('click', saveProviderSettings);
 $('#deleteProvider').addEventListener('click', deleteProviderSettings);
 $('#saveModel').addEventListener('click', saveModelSettings);
 $('#deleteModel').addEventListener('click', deleteModelSettings);
-$('#setDefaultModel').addEventListener('click', setDefaultModelSettings);
+$('#defaultsBack').addEventListener('click', closeSettingsPage);
+$('#scanModels').addEventListener('click', scanModels);
+
 $('#closeModelModal').addEventListener('click', closeSettingsPage);
 $('#closeDrawer').addEventListener('click', closeOverlays);
 $('#overlay').addEventListener('click', closeOverlays);

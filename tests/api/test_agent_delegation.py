@@ -150,3 +150,21 @@ def test_failed_team_delegation_stays_failed(tmp_path, monkeypatch):
     assert response.status_code == 202
     task = client.get(f"/api/v1/tasks/{response.json()['task_id']}").json()
     assert task["status"] == "failed"
+
+
+def test_connector_rejected_batch_visible_in_friend_chat(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    async def reply(self, request):
+        return ModelResult(tool_calls=[ToolCall(str(i), "inspect_agent_connection", {"topic": "general"})
+                                       for i in range(31)])
+
+    monkeypatch.setattr(ModelGateway, "generate", reply)
+    app = create_app(ensure_home(tmp_path / "home"))
+    service = app.state.task_runtime.agent.delegation_service
+    result = json.loads(asyncio.run(service.execute("检查连接", "agent", "agent_connector")))
+    assert result["status"] == "failed"
+    message = app.state.database.messages("agent_connector", 1)[0]
+    assert message["task_id"] == result["task_id"]
+    assert "31 次工具调用" in message["text"] and "上限 30" in message["text"]

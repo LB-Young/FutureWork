@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
+from contextlib import suppress
 import tempfile
 from typing import Awaitable, Callable
 from uuid import uuid5, NAMESPACE_URL
@@ -17,6 +19,7 @@ class SubprocessBackend:
     """Execute one declarative CLI profile or the cooperative JSONL process protocol."""
 
     def __init__(self, kind: str, profile: dict):
+        self.progress = {}
         self.kind = kind
         self.profile = profile
 
@@ -69,7 +72,7 @@ class SubprocessBackend:
         prompt = transport_input["prompt"]
         if len(prompt) > self.profile.get("max_input_chars", 40000):
             raise ValueError("external Agent input exceeds configured limit")
-        timeout = self.profile.get("timeout_seconds", 120)
+        timeout = self.profile.get("timeout_seconds", 1800)
         workdir = Path(self.profile.get("workdir", tempfile.gettempdir())).expanduser().resolve()
         if not workdir.is_dir():
             raise ValueError(f"external Agent workdir does not exist: {workdir}")
@@ -82,35 +85,64 @@ class SubprocessBackend:
                 command = [binary, *(self._expand_argument(arg, values) for arg in self.profile["arguments"])]
             else:
                 command = [binary, *self.profile.get("arguments", [])]
-            process = await asyncio.create_subprocess_exec(*command, cwd=workdir, env=self._environment(binary),
+            process = await asyncio.create_subprocess_exec(*command, cwd=workdir, start_new_session=os.name == "posix", env=self._environment(binary),
                                                             stdin=asyncio.subprocess.PIPE if self.kind == PROCESS else asyncio.subprocess.DEVNULL,
                                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             payload = json.dumps({"protocol": "futurework-agent-v1", "agent_id": request.agent_id,
                                   "scope": {"type": request.scope_type, "id": request.scope_id},
                                   "message": request.prompt, "history": history}, ensure_ascii=False).encode() + b"\n"
+            limit = self.profile.get("max_output_bytes", 1000000)
+            buffers = {"stdout": bytearray(), "stderr": bytearray()}
+            self.progress.update(stage="进程执行中", output_bytes=0)
+
+            def capture(key, data):
+                self.progress["output_bytes"] += len(data)
+                buffers[key].extend(data[:max(0, limit + 1 - len(buffers[key]))])
+
+            async def drain(key):
+                stream = getattr(process, key)
+                while chunk := await stream.read(16384):
+                    capture(key, chunk)
+
+            cooperative = self.kind == PROCESS and self.profile.get("approval_protocol") == "jsonl-v1"
+            readers = [asyncio.create_task(drain("stderr"))]
+            if not cooperative:
+                readers.append(asyncio.create_task(drain("stdout")))
             try:
-                if self.kind == PROCESS and self.profile.get("approval_protocol") == "jsonl-v1":
-                    async with asyncio.timeout(timeout) as timer:
-                        stdout, stderr = await self._exchange_process(process, payload, approval, timer)
-                else:
-                    stdout, stderr = await asyncio.wait_for(
-                        process.communicate(payload if self.kind == PROCESS else None), timeout)
-            except asyncio.TimeoutError as error:
-                process.kill()
-                partial_stdout, partial_stderr = await process.communicate()
-                raise AgentBackendError(f"{self.kind} timed out", {
-                    "stdout": partial_stdout.decode(errors="replace"),
-                    "stderr": partial_stderr.decode(errors="replace"),
-                    "exit_code": process.returncode}) from error
-            except asyncio.CancelledError:
-                if process.returncode is None:
-                    process.kill()
-                    await process.communicate()
+                async with asyncio.timeout(timeout) as timer:
+                    if cooperative:
+                        await self._exchange_process(process, payload, approval, timer, capture)
+                    elif self.kind == PROCESS:
+                        try:
+                            process.stdin.write(payload)
+                            await process.stdin.drain()
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+                        finally:
+                            process.stdin.close()
+                    await process.wait()
+                    await asyncio.wait(readers)
+                    for reader in readers:
+                        reader.result()
+            except (Exception, asyncio.CancelledError) as error:
+                with suppress(ProcessLookupError):
+                    if os.name == "posix":
+                        os.killpg(process.pid, signal.SIGKILL)
+                    elif process.returncode is None:
+                        process.kill()
+                if cooperative:
+                    readers.append(asyncio.create_task(drain("stdout")))
+                await asyncio.gather(*readers, return_exceptions=True)
+                await process.wait()
+                if isinstance(error, TimeoutError):
+                    raise AgentBackendError(f"{self.kind} timed out", {
+                        **{k: v.decode(errors="replace") for k, v in buffers.items()},
+                        "exit_code": process.returncode, "timeout_seconds": timeout}) from error
                 raise
+            stdout, stderr = buffers["stdout"], buffers["stderr"]
             transport_output = {"stdout": stdout.decode(errors="replace"),
                                 "stderr": stderr.decode(errors="replace"),
                                 "exit_code": process.returncode}
-            limit = self.profile.get("max_output_bytes", 1000000)
             if len(stdout) > limit or len(stderr) > limit:
                 raise AgentBackendError(f"{self.kind} output exceeds configured limit", transport_output)
             if process.returncode:
@@ -182,18 +214,16 @@ class SubprocessBackend:
         return argument
 
     async def _exchange_process(self, process, payload: bytes,
-                                approval: Callable[[dict], Awaitable[bool]] | None, timer: asyncio.Timeout) -> tuple[bytes, bytes]:
+                                approval: Callable[[dict], Awaitable[bool]] | None, timer: asyncio.Timeout, capture) -> None:
         """Exchange JSONL approval requests with a cooperative external Agent."""
         process.stdin.write(payload)
         await process.stdin.drain()
-        lines = []
-        stderr_task = asyncio.create_task(process.stderr.read())
         while line := await process.stdout.readline():
-            lines.append(line)
+            capture("stdout", line)
             try:
                 event = json.loads(line)
             except ValueError as error:
-                raise AgentBackendError("external Agent emitted invalid JSONL", {"stdout": b"".join(lines).decode(errors="replace")}) from error
+                raise AgentBackendError("external Agent emitted invalid JSONL", {"stdout": line.decode(errors="replace")}) from error
             if event.get("type") != "approval_request":
                 continue
             if not isinstance(event.get("id"), str) or not isinstance(event.get("description"), str):
@@ -210,6 +240,3 @@ class SubprocessBackend:
                                              "decision": "approve" if permitted else "reject"}) + "\n").encode())
             await process.stdin.drain()
         process.stdin.close()
-        stderr = await stderr_task
-        await process.wait()
-        return b"".join(lines), stderr

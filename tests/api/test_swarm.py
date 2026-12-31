@@ -54,6 +54,10 @@ def test_peer_requests_are_scoped_and_coalesced(tmp_path, monkeypatch):
 
 
 def test_pass_and_failure_do_not_block_peers(tmp_path, monkeypatch):
+    async def unavailable(query, members, settings=None):
+        raise ValueError("missing embeddings")
+
+    monkeypatch.setattr("futurework.runtime.swarm_ranker._scores", unavailable)
     turns, messages = run_swarm(tmp_path, monkeypatch, [
         "[[swarm:pass]]", RuntimeError("offline"), "文案完成",
     ], query="一起讨论")
@@ -92,3 +96,82 @@ def test_round_limit_prevents_return_to_previous_speaker(tmp_path, monkeypatch):
     ], max_rounds=1)
     assert len(turns) == 2
     assert "协作已达上限" in messages[-1]["text"]
+
+
+def test_swarm_default_limits(tmp_path):
+    from types import SimpleNamespace
+    from futurework.runtime.team_context import TeamContext
+
+    config = create_app(sample_home(tmp_path / "home")).state.config
+    config["group_reply"].pop("ideas")
+    trace = SimpleNamespace(scope=SimpleNamespace(id="ideas"))
+    context = TeamContext(None, None, config, trace, swarm=True)
+    assert (context.max_rounds, context.max_calls) == (100, 200)
+
+
+def test_rank_unmentioned_members_preserves_ties(tmp_path, monkeypatch):
+    async def scores(query, members, settings=None):
+        return [0.2, 0.2, 0.9]
+
+    monkeypatch.setattr("futurework.runtime.swarm_ranker._scores", scores)
+    turns, _ = run_swarm(tmp_path, monkeypatch, ["初稿", "资料", "插图"], query="写文案")
+    assert [key for key, _ in turns] == ["write", "research", "design"]
+
+
+def test_systemone_initial_order_and_handoff(tmp_path, monkeypatch):
+    import httpx
+
+    monkeypatch.delenv("FUTUREWORK_SWARM_EMBED_URL", raising=False)
+    monkeypatch.delenv("FUTUREWORK_SWARM_MODEL", raising=False)
+    monkeypatch.delenv("FUTUREWORK_SWARM_DECISION_URL", raising=False)
+    requests = []
+
+    async def decide(self, url, *, json):
+        requests.append((url, json))
+        answer = {"probabilities": {"research": 0.05, "write": 0.8, "design": 0.15}}
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"answers": {"first_agent": answer}})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", decide)
+    turns, _ = run_swarm(tmp_path, monkeypatch, [
+        "请核实\n[[swarm:handoff:research]]", "已核实", "配图",
+    ], query="写一篇文案")
+    assert [key for key, _ in turns] == ["write", "research", "design"]
+    (url, payload), = requests
+    assert url == "http://127.0.0.1:11434/v1/systemone"
+    assert payload["model"] == "tev1:0.8b"
+    assert payload["state"] == "写一篇文案"
+    question = payload["questions"]["first_agent"]
+    assert question["type"] == "choice"
+    assert "文案" in question["criteria"]["write"]
+
+
+def test_systemone_incomplete_result_keeps_every_member(tmp_path, monkeypatch):
+    import httpx
+
+    monkeypatch.delenv("FUTUREWORK_SWARM_EMBED_URL", raising=False)
+
+    async def decide(self, url, *, json):
+        answer = {"probabilities": {"write": 1.0}}
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"answers": {"first_agent": answer}})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", decide)
+    turns, _ = run_swarm(tmp_path, monkeypatch, ["资料", "配图", "文案"], query="写文案")
+    assert [key for key, _ in turns] == ["research", "design", "write"]
+
+
+def test_answered_question_allows_silent_peers(tmp_path, monkeypatch):
+    async def rank(query, members, settings=None):
+        return [0.1, 0.8, 0.1]
+
+    monkeypatch.setattr("futurework.runtime.swarm_ranker._scores", rank)
+    turns, messages = run_swarm(tmp_path, monkeypatch, [
+        "设计界面找我。", "[[swarm:pass]]", "[[swarm:pass]]",
+    ], query="设计界面该找谁？")
+    assert [m["text"] for m in messages] == ["设计界面找我。"]
+    assert "第一位发言人" in turns[0][1][-1]["text"]
+    for _, history in turns[1:]:
+        prompt = history[-1]["text"]
+        assert "本轮已有小绘发言" in prompt
+        assert "已有回复完整回答用户问题时，只输出 [[swarm:pass]]" in prompt

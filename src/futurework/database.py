@@ -213,6 +213,10 @@ class Database:
         message = dict(row)
         message["from"] = ("me" if message["sender_kind"] == "user"
                            else "delegate" if message["sender_kind"] == "delegate" else "them")
+        if message["task_id"]:
+            task = connection.execute("SELECT status FROM tasks WHERE id=?", (message["task_id"],)).fetchone()
+            if task:
+                message["task_status"] = task["status"]
         if message["approval_id"]:
             approval = connection.execute("SELECT status, description FROM approvals WHERE id=?", (message["approval_id"],)).fetchone()
             message["approval"] = approval["status"] == "pending" if approval else False

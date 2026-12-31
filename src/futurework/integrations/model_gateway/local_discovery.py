@@ -35,10 +35,10 @@ class LocalModelDiscovery:
         self._last = 0.0
         self.status = {"ollama": "未查询", "lmstudio": "未查询"}
 
-    async def refresh(self) -> dict:
+    async def refresh(self, *, force: bool = False) -> dict:
         settings = self.config["model_discovery"]
         async with self._lock:
-            if time.monotonic() - self._last < settings["refresh_seconds"]:
+            if not force and time.monotonic() - self._last < settings["refresh_seconds"]:
                 return self.status
             providers = self.config["models"]["providers"]
             ollama = _local_url(providers.get("ollama", {}).get("base_url", ""), "http://127.0.0.1:11434")
@@ -47,6 +47,7 @@ class LocalModelDiscovery:
             async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 results = await asyncio.gather(self._ollama(client, ollama), self._studio(client, studio))
             additions = {}
+            upgrades = {}
             for provider, endpoint, models, error in results:
                 self.status[provider] = error or f"已发现 {len(models)} 个模型"
                 if not models:
@@ -63,25 +64,35 @@ class LocalModelDiscovery:
                     alias = _alias(provider, name, endpoint)
                     if alias in discovery.get("excluded_aliases", []):
                         continue
-                    if alias in self.config["models"]["models"]:
+                    existing = self.config["models"]["models"].get(alias)
+                    kind = info.get("model_type")
+                    if existing:
+                        if kind and "model_type" not in existing and existing["remote_id"] == name and existing["provider"] == provider_id:
+                            upgrades[alias] = kind
                         continue
                     window = info.get("context_window") or settings["fallback_context_window"]
                     additions[alias] = {"provider": provider_id, "remote_id": name,
                                         "context_window": window, "supports_tools": info.get("supports_tools", False)}
-            if additions:
+                    if kind:
+                        additions[alias]["model_type"] = kind
+            if additions or upgrades:
                 with MODEL_CONFIG_LOCK:
+                    current = self.config["models"]["models"]
+                    upgrades = {a: k for a, k in upgrades.items() if a in current and "model_type" not in current[a]}
                     additions = {alias: item for alias, item in additions.items()
                                  if alias not in self.config["models"]["models"]
                                  and alias not in self.config["models"].get("discovery", {}).get("excluded_aliases", [])
                                  and item["provider"] not in self.config["models"].get("discovery", {}).get("excluded_providers", [])}
-                    if additions:
-                        self._persist(additions)
+                    if additions or upgrades:
+                        self._persist(additions, upgrades)
+                        for alias, kind in upgrades.items():
+                            current[alias]["model_type"] = kind
                         self.config["models"]["models"].update(additions)
                         self.config["model"]["available_models"] = list(self.config["models"]["models"])
             self._last = time.monotonic()
             return self.status
 
-    def _persist(self, additions: dict) -> None:
+    def _persist(self, additions: dict, upgrades: dict) -> None:
         """Add only new aliases and provider entries; preserve existing TOML edits."""
         path = self.home / "models.toml"
         document = tomlkit.parse(path.read_text(encoding="utf-8"))
@@ -91,6 +102,9 @@ class LocalModelDiscovery:
         for alias, model in additions.items():
             if alias not in document["models"]:
                 document["models"][alias] = model
+        for alias, kind in upgrades.items():
+            if alias in document["models"]:
+                document["models"][alias].setdefault("model_type", kind)
         descriptor, temporary = tempfile.mkstemp(prefix=".models.", suffix=".toml", dir=path.parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as output:
@@ -116,7 +130,9 @@ class LocalModelDiscovery:
                         data = detail.json()
                         info = data.get("model_info") or {}
                         lengths = [value for key, value in info.items() if key.endswith(".context_length") and type(value) is int and value > 1]
-                        return name, {"context_window": max(lengths) if lengths else None,
+                        caps = data.get("capabilities") or []
+                        kind = "decision" if "decision" in caps else "vision" if "vision" in caps else None
+                        return name, {"model_type": kind, "context_window": max(lengths) if lengths else None,
                                       "supports_tools": "tools" in data.get("capabilities", [])}
                     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
                         return name, {}
@@ -133,14 +149,15 @@ class LocalModelDiscovery:
             payload = response.json()
             models = {}
             for item in payload.get("models", []):
-                if not isinstance(item, dict) or item.get("type") != "llm" or not item.get("key"):
+                if not isinstance(item, dict) or item.get("type") not in {"llm", "decision"} or not item.get("key"):
                     continue
                 caps = item.get("capabilities") or {}
                 instances = item.get("loaded_instances") or [{}]
                 for instance in instances:
                     name = instance.get("id") or item["key"]
                     context = item.get("max_context_length") or (instance.get("config") or {}).get("context_length")
-                    models[name] = {"context_window": context if type(context) is int and context > 1 else None,
+                    kind = "decision" if item["type"] == "decision" or caps.get("decision") else "vision" if caps.get("vision") else None
+                    models[name] = {"model_type": kind, "context_window": context if type(context) is int and context > 1 else None,
                                     "supports_tools": bool(caps.get("trained_for_tool_use"))}
             return "lmstudio", endpoint, models, ""
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):

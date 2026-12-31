@@ -28,9 +28,22 @@ id = "ollama_local"
 
 ## Swarm 自主协作
 
+先运行 `ollama pull tev1:0.8b`。未 @ 指定成员且有 2 至 26 名活跃成员时，默认向本机 Ollama 的 `/v1/systemone` 发送本次问题、成员 ID、角色及职责。模型判断谁最适合先处理请求，所有候选按返回概率降序排列。同分保留配置顺序。超过 26 人、服务不可用或结果无效时按原顺序执行。排序只影响初始顺序，后续交接仍然优先。此次排序请求不占成员调用额度。
+
+打开 **设置 → 默认模型**，在「决策模型」选择 Ollama 或 LM Studio 已安装的决策模型并保存。新下载的模型可点「刷新本地模型」重新发现。未识别时在「模型服务」中将类型设为「决策（System One）」。
+
+接入云端时，在 **模型服务** 添加支持 System One 的平台，选择对应协议，填写 HTTPS 服务地址（例如 `https://api.typesafe.ai/v1`）和 Bearer 密钥，保存平台，再添加厂商提供的模型 ID 并选为默认决策模型。Swarm 排序会将问题及成员 ID、职责和角色发送给所选平台。
+
+保存后 `app.toml` 的 `[model].decision_model` 指向模型别名，优先于环境变量，旧版 `[model.jev]` 在首次保存新决策模型前仍然生效。未保存时，可用 `FUTUREWORK_SWARM_DECISION_URL` 和 `FUTUREWORK_SWARM_MODEL` 指定决策服务，或设置 `FUTUREWORK_SWARM_EMBED_URL` 启用向量排序。以下示例使用 LM Studio 的向量模型。
+
+```sh
+export FUTUREWORK_SWARM_EMBED_URL=http://127.0.0.1:1234/v1/embeddings
+export FUTUREWORK_SWARM_MODEL=text-embedding-nomic-embed-text-v1.5
+```
+
 用 `@好友名` 或 `@好友ID` 指定首批处理人，也可以直接发给全群。成员读取最新群消息，自行决定回复、跳过或邀请其他成员。比如让设计师出稿、文案核对标题、设计师根据反馈修改。群内没有中控，也不会额外调用小未汇总。
 
-每轮每位成员最多执行一次，交接请求优先，同一成员尚未处理的请求会合并。没有待处理请求时结束。每轮人数、总轮数和成员调用次数分别受 `max_responders_per_round`、`max_rounds`、`max_total_model_calls` 限制。跳过和失败也占用调用次数。这里统计成员执行次数，成员内部的工具调用和重试另有预算。
+每轮每位成员最多执行一次，交接请求优先，同一成员尚未处理的请求会合并。没有待处理请求时结束。每轮人数、总轮数和成员调用次数分别受 `max_responders_per_round`、`max_rounds`、`max_total_model_calls` 限制。Swarm 默认最多执行 100 轮，累计调用成员最多 200 次。群聊的 `[reply]` 配置可覆盖这些默认值。跳过和失败也占用调用次数。这里统计成员执行次数，成员内部的工具调用和重试另有预算。
 
 成员普通回复直接发到群里。接入外部 Agent 时，可在回复正文末尾单独写一行 `[[swarm:handoff:design,write]]` 请求群内同伴接手，或只返回 `[[swarm:pass]]` 跳过。用户无需输入这些标记。
 

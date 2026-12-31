@@ -10,7 +10,7 @@ from futurework.runtime.team_runtime import TeamRuntime
 from futurework.runtime.agent_executor import AgentRuntime
 from futurework.runtime.tool_approvals import ToolApprovalStore
 from futurework.services.delegation_service import DelegationService
-from futurework.runtime.errors import ExternalAgentFailure, retry_operation
+from futurework.runtime.errors import ExternalAgentFailure, ToolLimitError, retry_operation
 from futurework.runtime.run_params import RunParams
 from futurework.runtime.task_factory import Task, TaskFactory, TaskKind, TaskResult
 from futurework.extension_system.workflow_runner import WorkflowRunner
@@ -116,7 +116,7 @@ class TaskRuntime:
         except Exception as error:
             task.status = "failed"
             reason = error.user_detail if isinstance(error, ExternalAgentFailure) else type(error).__name__
-            if isinstance(error, ModelOutputTruncated):
+            if isinstance(error, (ModelOutputTruncated, ToolLimitError)):
                 reason = str(error)
             with self.database.transaction() as connection:
                 self.message_service.insert(
