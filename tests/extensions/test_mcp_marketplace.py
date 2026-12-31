@@ -86,7 +86,7 @@ def test_install_rolls_back_when_stdio_validation_fails(tmp_path, monkeypatch):
 def test_existing_skill_manager_receives_mcp_skills_without_losing_other_edits(tmp_path):
     home = ensure_home(tmp_path / "home")
     path = home / "abilities/friends/skill_manager.toml"
-    text = path.read_text().replace('"skill-creator", "mcp-finder", "mcp-install"', '"skill-creator"')
+    text = path.read_text().replace("schema_version = 2", "schema_version = 1").replace('"skill-creator", "mcp-finder", "mcp-install"', '"skill-creator"')
     text = text.replace('personality = "审慎、清楚，比较候选后说明选择依据和依赖风险。"',
                         'personality = "用户自定义"')
     path.write_text(text)

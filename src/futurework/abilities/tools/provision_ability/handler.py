@@ -13,7 +13,6 @@ import tomlkit
 from futurework.extension_system.user_tools import SAFE_ID, TYPES, discover_user_tools
 from futurework.extension_system.mcp_client import MCPClient
 from futurework.extension_system.workflow_runner import WorkflowRunner
-from futurework.kinds import ASSISTANT
 
 
 async def run(args: dict, config: dict, agent_service=None) -> str:

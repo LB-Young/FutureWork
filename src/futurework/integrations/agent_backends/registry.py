@@ -1,5 +1,6 @@
 """Resolve one configured Agent friend to a native, CLI, process, or HTTP backend."""
 
+from .base import AgentBackend
 from .http_backend import HttpBackend
 from .subprocess_backend import SubprocessBackend
 from futurework.kinds import NATIVE, EXECUTION_KINDS, HTTP
@@ -11,7 +12,7 @@ class AgentBackendRegistry:
     def __init__(self, config: dict):
         self.config = config
 
-    def for_agent(self, agent_id: str):
+    def for_agent(self, agent_id: str) -> AgentBackend | None:
         execution = self.config["agent_execution"].get(agent_id, {"kind": NATIVE})
         kind = execution.get("kind", NATIVE)
         if kind == NATIVE:
@@ -22,5 +23,5 @@ class AgentBackendRegistry:
         if kind == HTTP:
             return HttpBackend(profile)
         if kind in EXECUTION_KINDS - {NATIVE, HTTP}:
-            return SubprocessBackend(kind, profile)
+            return SubprocessBackend(kind, profile, self.config["prompts"]["agent"]["external"])
         raise ValueError(f"unknown Agent backend: {kind}")

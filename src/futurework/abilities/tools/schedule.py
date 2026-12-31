@@ -42,7 +42,7 @@ class ScheduleStore:
         """List persisted jobs in chronological order."""
         jobs = [json.loads(path.read_text(encoding="utf-8")) for path in self.directory.glob("*.json")]
         for job in jobs:
-            # Plans created before destination support always ran in XiaoWei's chat.
+            # Plans created before destination support always ran in the assistant's chat.
             job.setdefault("target_kind", ASSISTANT)
             job.setdefault("target_id", ASSISTANT)
         return sorted(jobs, key=lambda item: item["run_at"])

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import json
+import tomllib
+from importlib.resources import files
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,123 +43,22 @@ from futurework.contexts.retrieval import MemoryRetriever
 from futurework.contexts.store import MemoryStore
 from futurework.contexts.types import ScopeKey
 from futurework.extension_system.mcp_client import MCPClient
-from futurework.kinds import ASSISTANT, FRIEND, TEAM, DELEGATION_AUTO
+from futurework.kinds import ASSISTANT, FRIEND
 
 
-SCHEMAS = {
-    "delegate_task": ("Assign a task to an existing Agent friend or Team; XiaoWei only. "
-                      "When find_friends_and_teams is granted, use it with query=task to search candidates, then set target_kind and target_id "
-                      "to the chosen fixed target. If none fits, use manage_friend or manage_team first. "
-                      "Assign at most once per recipient for each user message. Include the full goal in that assignment, then report actual results and blockers.",
-                      {"request": {"type": "string"},
-                       "target_kind": {"type": "string", "enum": [DELEGATION_AUTO, FRIEND, TEAM]},
-                       "target_id": {"type": "string"}}, ["request"]),
-    "manage_running_tasks": ("List running delegated tasks (operation=list), or stop one by exact task_id (operation=cancel). XiaoWei personal chat only. After cancellation ask the user for correction or process their new instructions as a fresh task.",
-                             {"operation": {"type": "string", "enum": ["list", "cancel"]},
-                              "task_id": {"type": "string"}}, ["operation"]),
-    "manage_friend": ("Create a friend (operation=create, name, role, model, tools, skills, optional workflows and mcp) only after all requested abilities exist; inspect and provision missing ones first. "
-                      "Or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only XiaoWei's personal chat may call this tool. Requires approval.",
-                      {"operation": {"type": "string", "enum": ["create", "update"]},
-                       "friend_id": {"type": "string"}, "identity": {"type": "object"},
-                       "name": {"type": "string"}, "role": {"type": "string"},
-                       "model": {"type": "string"},
-                       "tools": {"type": "array", "items": {"type": "string"}},
-                       "skills": {"type": "array", "items": {"type": "string"}},
-                       "workflows": {"type": "array", "items": {"type": "string"}},
-                       "mcp": {"type": "array", "items": {"type": "string"}},
-                       "capabilities": {"type": "object"}}, []),
-    "provision_ability": ("Inspect installed abilities (operation=inspect), or create exactly one missing local Tool, MCP or Workflow after approval (operation=create, kind, id, spec). "
-                          "Tool spec: description, properties, required, Python script starting with a module docstring and defining run(args, config). MCP spec: command, args, env names. "
-                          "Workflow spec: steps. Never overwrite an installed ability. Only the ability expansion engineer's private chat may use this tool.",
-                          {"operation": {"type": "string", "enum": ["inspect", "create"]},
-                           "kind": {"type": "string", "enum": ["tool", "mcp", "workflow"]},
-                           "id": {"type": "string"}, "spec": {"type": "object"}}, ["operation"]),
-    "manage_team": ("Create a Team (operation=create, name, member_ids, mode) or update one (operation=update, team_id, changes object with optional name, member_ids, mode, purpose, collaboration_rules). Only XiaoWei's personal chat may call this tool; approval required.",
-                    {"operation": {"type": "string", "enum": ["create", "update"]},
-                     "team_id": {"type": "string"}, "changes": {"type": "object"},
-                     "name": {"type": "string"},
-                     "member_ids": {"type": "array", "items": {"type": "string"}},
-                     "mode": {"type": "string", "enum": ["controlled", "swarm"]}},
-                    []),
-    "find_friends_and_teams": ("List active Agent friends and Teams, or search related friends and Teams for a task. "
-                       "Use query with optional top_k and target_kind=all (default) to compare both friends and Teams "
-                       "before delegating to a fixed target; filter only when the user explicitly narrows the type; "
-                       "without query, list all. XiaoWei's personal conversation only.",
-                       {"query": {"type": "string"}, "top_k": {"type": "integer"},
-                        "target_kind": {"type": "string", "enum": ["all", FRIEND, TEAM]}}, []),
-    "video_analyze": ("Analyze sampled frames of a workspace video with the vision model.",
-                      {"source": {"type": "string"}, "prompt": {"type": "string"}}, ["source"]),
-    "video_edit": ("Trim and optionally resize a workspace video into an MP4 file.",
-                   {"source": {"type": "string"}, "start_seconds": {"type": "integer"},
-                    "duration_seconds": {"type": "integer"}, "width": {"type": "integer"}},
-                   ["source", "start_seconds", "duration_seconds"]),
-    "mcp_list": ("List tools from an enabled MCP server.", {"server_id": {"type": "string"}}, ["server_id"]),
-    "mcp_call": ("Call an advertised tool on an enabled MCP server after user approval.",
-                 {"server_id": {"type": "string"}, "tool_name": {"type": "string"},
-                  "arguments": {"type": "object"}}, ["server_id", "tool_name", "arguments"]),
-    "workflow_run": ("Run a workflow explicitly enabled for this Agent; its steps may call other Agents.",
-                     {"workflow_id": {"type": "string"}, "input": {"type": "string"}}, ["workflow_id", "input"]),
-    "image_analyze": ("Analyze an HTTPS image URL or an image path in the user workspace.",
-                      {"image_url": {"type": "string"}, "prompt": {"type": "string"}}, ["image_url"]),
-    "generate_or_edit_media": ("Generate an image, edit an image, or generate a video. Use a workspace path for OpenAI image edits. Only video models supporting reference images accept a public HTTPS image_url.",
-                       {"kind": {"type": "string", "enum": ["image_generation", "image_edit", "video_generation"]},
-                        "prompt": {"type": "string"}, "image_url": {"type": "string"}}, ["kind", "prompt"]),
-    "calculator": ("Evaluate basic arithmetic.", {"expression": {"type": "string"}}, ["expression"]),
-    "read_file": ("Read any accessible local UTF-8 file by absolute or workspace-relative path with optional line bounds.",
-             {"file_path": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["file_path"]),
-    "find_files": ("List local files matching a relative glob. Set path to any local directory, including absolute paths.",
-             {"pattern": {"type": "string"}, "path": {"type": "string"}, "limit": {"type": "integer"}}, ["pattern"]),
-    "search_file_contents": ("Search text files in any local directory (absolute path supported) with a regular expression.",
-             {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"},
-              "context": {"type": "integer"}, "limit": {"type": "integer"}}, ["pattern"]),
-    "write": ("Write a UTF-8 file. Outside authorized directories approval is required.",
-              {"file_path": {"type": "string"}, "content": {"type": "string"}}, ["file_path", "content"]),
-    "edit": ("Replace exact text in a local file. Outside authorized directories approval is required.",
-             {"file_path": {"type": "string"}, "old_string": {"type": "string"},
-              "new_string": {"type": "string"}, "mode": {"type": "string"},
-              "edits": {"type": "array", "items": {"type": "object"}}}, ["file_path"]),
-    "load_skill": ("Load an enabled Skill's full instructions.",
-                   {"name": {"type": "string"}}, ["name"]),
-    "search_memory": ("Search scoped experience first, then raw messages if no experience matches.",
-                      {"query": {"type": "string"}, "limit": {"type": "integer"},
-                       "group_id": {"type": "string"}}, ["query"]),
-    "update_user_profile": ("Record an explicit user fact or preference in the shared 500-character profile.",
-                            {"fact": {"type": "string"}}, ["fact"]),
-    "manage_plan": ("Create or revise plan steps (operation=update, steps, reason), or record one acceptance result (operation=check, step_id, passed, evidence).",
-                    {"operation": {"type": "string", "enum": ["update", "check"]},
-                     "steps": {"type": "array", "items": {"type": "object"}},
-                     "reason": {"type": "string"}, "step_id": {"type": "string"},
-                     "passed": {"type": "boolean"}, "evidence": {"type": "string"}}, ["operation"]),
-    "manage_schedule": ("Create a future request for this conversation (operation=create, prompt, timezone-aware run_at, optional interval_seconds). "
-                        "XiaoWei may set target_kind and target_id together to deliver directly to an active friend or Team; "
-                        "look up the exact ID with find_friends_and_teams first. On execution the target runs in its own chat, without XiaoWei delegation. "
-                        "Use operation=list to inspect saved schedules. Creation may require approval; listing does not.",
-                        {"operation": {"type": "string", "enum": ["create", "list"]},
-                         "prompt": {"type": "string"}, "run_at": {"type": "string"},
-                         "interval_seconds": {"type": "integer"},
-                         "target_kind": {"type": "string", "enum": [ASSISTANT, FRIEND, TEAM]},
-                         "target_id": {"type": "string"}}, ["operation"]),
-    "fetch_webpage": ("Fetch public web page text.",
-                  {"url": {"type": "string"}, "max_length": {"type": "integer"}}, ["url"]),
-    "save_webpage_as_markdown": ("Fetch a public page and save Markdown. Outside authorized directories approval is required.",
-                 {"url": {"type": "string"}, "output_path": {"type": "string"},
-                  "overwrite": {"type": "boolean"}}, ["url"]),
-    "bash": ("Execute an approved shell command in the workspace.",
-             {"command": {"type": "string"}, "cwd": {"type": "string"},
-              "timeout": {"type": "integer"}}, ["command"]),
-}
+with files("futurework").joinpath("abilities", "tools", "schemas.toml").open("rb") as source:
+    BUILTIN_TOOLS = tomllib.load(source)
 
+SCHEMAS = {name: (item["description"], item["properties"], item["required"])
+           for name, item in BUILTIN_TOOLS.items()}
 if set(SCHEMAS) & set(SKILL_TOOLS):
     raise ValueError("Skill tool name conflicts with a built-in tool")
 SCHEMAS.update({name: (item["description"], item["properties"], item["required"])
                 for name, item in SKILL_TOOLS.items()})
 
-PUBLIC_TOOLS = tuple(name for name in SCHEMAS if name not in SKILL_TOOLS and name not in {
-    "search_memory", "update_user_profile", "delegate_task", "manage_running_tasks",
-    "manage_friend", "manage_team", "find_friends_and_teams", "provision_ability", "workflow_run"})
-REPLAY_SAFE_TOOLS = frozenset({"calculator", "read_file", "find_files", "search_file_contents",
-                               "search_memory", "load_skill", "fetch_webpage", "manage_schedule", "find_friends_and_teams"}
-                              | {name for name, item in SKILL_TOOLS.items() if item.get("retry_safe")})
+PUBLIC_TOOLS = tuple(name for name, item in BUILTIN_TOOLS.items() if item.get("public"))
+REPLAY_SAFE_TOOLS = frozenset(name for name, item in {**BUILTIN_TOOLS, **SKILL_TOOLS}.items()
+                              if item.get("retry_safe"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +101,20 @@ class ToolRegistry:
         intrinsic = ("update_user_profile",)
         if self.memory_retriever:
             intrinsic += ("search_memory",)
-        self.grants = tuple(dict.fromkeys((*grants, *intrinsic))) if scope else tuple(grants)
+        # One policy governs both model-visible schemas and actual dispatch.
+        services = {"agent": agent_service, "group": group_service, "delegation": delegation_service}
+        private_kind = ASSISTANT if agent_id == ASSISTANT else FRIEND
+        personal = scope is not None and scope.kind == private_kind and scope.id == agent_id
+        allowed = config["private_tools"].get(agent_id, ()) if personal else ()
+        authorized = []
+        for name in grants:
+            schema = BUILTIN_TOOLS.get(name, {})
+            if schema.get("private") and name not in allowed:
+                continue
+            if "service" in schema and services[schema["service"]] is None:
+                continue
+            authorized.append(name)
+        self.grants = tuple(dict.fromkeys([*authorized, *intrinsic])) if scope else tuple(authorized)
         self.config = config
         self.user_tools = config.get("user_tools", {})
         self.schemas_map = {**SCHEMAS, **{name: (item["description"], item["properties"], item["required"])
@@ -273,12 +187,8 @@ class ToolRegistry:
             return denied
         try:
             if name == "delegate_task":
-                if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.delegation_service is None:
-                    return ToolResult("delegation is available only to XiaoWei's personal conversation", False)
                 content = await delegate_handler.run(arguments, self.delegation_service)
             elif name == "manage_running_tasks":
-                if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.delegation_service is None:
-                    return ToolResult("task control is available only to XiaoWei's personal conversation", False)
                 if arguments["operation"] == "list":
                     content = json.dumps({"tasks": self.delegation_service.list_running()}, ensure_ascii=False)
                 else:
@@ -286,23 +196,12 @@ class ToolRegistry:
                         raise ValueError("task_id is required for cancel")
                     content = json.dumps(self.delegation_service.cancel(arguments["task_id"]), ensure_ascii=False)
             elif name == "find_friends_and_teams":
-                if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT or self.agent_service is None:
-                    return ToolResult("team directory is available only to XiaoWei's personal conversation", False)
                 content = find_friends_and_teams_handler.run(arguments, self.agent_service)
-            elif name in {"manage_friend", "manage_team"}:
-                if self.agent_id != ASSISTANT or self.scope is None or self.scope.kind != ASSISTANT:
-                    return ToolResult("creation is available only to XiaoWei's personal conversation", False)
-                if name == "manage_friend":
-                    if self.agent_service is None:
-                        return ToolResult("friend creation service is unavailable", False)
-                    content = manage_friend_handler.run(arguments, self.agent_service)
-                else:
-                    if self.group_service is None:
-                        return ToolResult("team creation service is unavailable", False)
-                    content = manage_team_handler.run(arguments, self.group_service)
+            elif name == "manage_friend":
+                content = manage_friend_handler.run(arguments, self.agent_service)
+            elif name == "manage_team":
+                content = manage_team_handler.run(arguments, self.group_service)
             elif name == "provision_ability":
-                if self.agent_id != "skill_manager" or self.scope is None or self.scope.kind != FRIEND or self.scope.id != "skill_manager":
-                    return ToolResult("ability provisioning is available only to the ability expansion engineer's private conversation", False)
                 content = await provision_ability_handler.run(arguments, self.config, self.agent_service)
             elif name == "search_memory":
                 if self.memory_retriever is None or self.scope is None:

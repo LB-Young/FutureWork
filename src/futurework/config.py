@@ -6,6 +6,7 @@ from pathlib import Path
 import tomllib
 
 from futurework.config_store.loader import load_user_config
+from futurework.config_store.friend_migration import private_tools
 from futurework.runtime.tool_dispatch import PUBLIC_TOOLS, REPLAY_SAFE_TOOLS, SCHEMAS
 from futurework.extension_system.user_tools import discover_user_tools
 from futurework.extension_system.skill_tools import SKILL_TOOLS
@@ -66,9 +67,10 @@ def load_config(home: Path) -> dict:
     config["ui"]["assistant_name"] = assistant["name"]
     config["ui"]["assistant_role"] = assistant["role"]
     config["models"] = raw["models"]
-    config["model_discovery"] = _merge({"refresh_seconds": 30, "timeout_seconds": 3,
-                                         "fallback_context_window": 4096},
-                                        raw["app"].get("model_discovery", {}))
+    with files("futurework").joinpath("defaults", "models.toml").open("rb") as source:
+        model_defaults = tomllib.load(source)
+    for section in ("ranking", "local_servers"):
+        config["models"][section] = _merge(model_defaults[section], raw["models"].get(section, {}))
     if any(type(config["model_discovery"].get(key)) is not int or config["model_discovery"][key] <= 0
            for key in ("refresh_seconds", "timeout_seconds", "fallback_context_window")):
         raise ValueError("app.toml [model_discovery] requires positive integer values")
@@ -188,23 +190,40 @@ def load_config(home: Path) -> dict:
         raise ValueError("schedule settings must be positive integers")
     if type(config["user_profile"].get("max_chars")) is not int or not 1 <= config["user_profile"]["max_chars"] <= 500:
         raise ValueError("context.toml user_profile.max_chars must be between 1 and 500")
-    if any(type(config["worker"].get(name)) is not bool for name in
-           ("recover_assigned_on_startup", "mark_interrupted_failed")):
-        raise ValueError("app.toml worker recovery switches must be booleans")
-    if any(not isinstance(config["assistant_routing"].get(name), list) or
-           not config["assistant_routing"][name] or
-           any(not isinstance(term, str) or not term for term in config["assistant_routing"][name])
-           for name in ("skill_terms", "skill_creation_terms")):
-        raise ValueError("app.toml assistant skill routing terms are invalid")
+    if type(config["worker"].get("mark_interrupted_failed")) is not bool:
+        raise ValueError("app.toml worker.mark_interrupted_failed must be boolean")
     config["model"]["available_models"] = list(raw["models"]["models"])
     if config["model"]["default_model"] not in config["model"]["available_models"]:
         raise ValueError("app.toml default_model must name an alias in models.toml")
     decision = config["model"].get("decision_model")
     if decision and raw["models"]["models"].get(decision, {}).get("model_type") != "decision":
         raise ValueError("app.toml decision_model must name a decision model in models.toml")
-    if config["model"]["provider"] not in {"registry", "mock"}:
-        raise ValueError("model.provider must be registry or mock")
+    if config["model"]["provider"] != "registry":
+        raise ValueError("model.provider must be registry")
     config["assistant"] = assistant
+    with files("futurework").joinpath("defaults", "prompts.toml").open("rb") as source:
+        config["prompts"] = _merge(tomllib.load(source), raw["settings"]["prompts"])
+    # Existing installations may still override the two original app-level instructions.
+    for section, key, target in (("model", "system_prompt", "system"), ("execution", "step_instruction", "step")):
+        if key in raw["app"].get(section, {}):
+            config["prompts"]["agent"][target] = raw["app"][section][key]
+    config["agent_instructions"] = {}
+    config["private_tools"] = {}
+    config["service_labels"] = {ASSISTANT: assistant["name"]}
+    # Privileged tools are assigned by the shipped definitions only. User
+    # definitions may customize instructions but cannot grant themselves access.
+    friends = files("futurework").joinpath("abilities", "friends")
+    for agent_id, agent in raw["agents"].items():
+        source = friends.joinpath(agent_id + ".toml")
+        defaults = tomllib.loads(source.read_text(encoding="utf-8")) if source.is_file() else {}
+        config["agent_instructions"][agent_id] = _merge(defaults.get("instructions", {}), agent.get("instructions", {}))
+        tools = private_tools(defaults)
+        if tools:
+            config["private_tools"][agent_id] = tools
+        for key in [*tools, defaults.get("service")]:
+            if key:
+                config["service_labels"][key] = f"{agent['name']} {agent_id}"
+
     config["agents"] = {"seed": []}
     for agent in raw["agents"].values():
         if agent["id"] == ASSISTANT:

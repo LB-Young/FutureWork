@@ -16,3 +16,6 @@ id = "default_fast"
 "media.image.understand" = 0.9
 "media.image.generate" = 0.9
 "media.image.edit" = 0.9
+
+[upgrade]
+previous_name = "小T"

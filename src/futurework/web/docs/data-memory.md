@@ -25,7 +25,7 @@
 └── cache/                  # 可重建缓存
 ```
 
-首次初始化也会写入其他配置文件，例如 `tools.toml`、`matching.toml`、`planner.toml`、`runtime.toml`、`context.toml`、`extensions.toml`。它们中部分字段仍用于目标架构或后续扩展，不能仅凭目录存在判断功能已经完成。初始化时在用户目录生成的子目录说明文件是**用户本地文件**；仓库 GitHub 只跟踪根目录这一份 `README.md`。
+首次初始化也会写入其他配置文件，例如 `tools.toml`、`prompts.toml`、`runtime.toml`、`context.toml`、`extensions.toml`。初始化时在用户目录生成的子目录说明文件是**用户本地文件**；仓库 GitHub 只跟踪根目录这一份 `README.md`。
 
 默认目录名从旧版 `~/.futurework` 改为 `~/.FutureWork`。第一次执行 `futurework init` 或 `futurework serve` 时，如果新目录不存在且旧目录存在，会先复制旧目录（保留旧目录作为备份），再补齐缺失的内置配置。使用 `FUTUREWORK_HOME` 或 `--home` 时只作用于指定路径。`pip install -e .` 安装包和命令本身不会运行初始化钩子；安装后执行一次 `futurework init` 即可创建数据目录。旧版 `agents/` 中除 assistant 外的配置与 Markdown、旧版 `teams/` 中的群聊文件会在初始化时移入 `abilities/friends/`、`abilities/teams/`；若目标存在不同内容，初始化报错并保留原文件，避免覆盖。迁移后删除旧 `teams/` 目录。修改配置后重启服务生效。
 
@@ -60,3 +60,16 @@
 模型可调用 `search_memory(query, limit?, group_id?)`。小未和好友私聊先搜索各自的 `experiences.md`，没有相关命中再查各自的 `messages.jsonl`。群聊成员先查本群 `topics/*/<成员ID>.md`，再查 `overview.md` 和本群其他成员的经验文件；索引命中时会附带话题下的成员经验。仍未命中时，先查本人在本群的原始消息，再查本群全部原始消息。返回值是 JSON，包含命中层级、文件相对路径、内容、评分和可用的源消息 ID。好友私聊无法指定其他群；小未私聊只有明确指定已配置的群 ID 才能检索该群。当前检索为关键词匹配，不是向量语义搜索；中文用连续双字片段匹配。`context.toml [memory]` 中的 `search_*` 参数控制开关、文件/日志扫描量、结果数和长度。
 
 运行时按当前模型别名的 `context_window`、`max_output_tokens`（未填写时用 `app.toml [model] max_output_tokens`，与实际模型请求一致）、完整消息和工具定义估算 Token。每个模型都必须在 `models.toml` 中明确填写正整数 `context_window`；旧目录中未改名的内置模型会在初始化时补齐缺失窗口，用户已设置的值不会被覆盖；更换了 `remote_id` 的模型和新建模型需手动设置。达到触发比例或剩余预算阈值时，保留最近消息与完整工具调用轮次，将更早的消息交给当前模型总结为一条摘要；模型失败时使用有限长度的原文摘录。摘要请求也受同一模型窗口限制。后续对话从已保存的最近摘要继续，不会修改 SQLite 原始消息或 `messages.jsonl`。压缩记录写入当前作用域的 `compactions.jsonl`，保存参与者、源片段起止消息 ID、完整原文、摘要、方法和压缩前后估算量。`[compaction]` 提供触发比例、剩余预算阈值、最近消息数量、压缩轮数和摘要长度等配置；剩余阈值最多取窗口的十分之一，避免小模型始终触发压缩。估算器按 UTF-8 字节数估算，实际平台 Token 计数可能不同；如果固定的系统提示词或最近消息本身超过模型窗口，会明确报错，需要扩大模型窗口或缩短输入。修改配置后重启服务生效。
+
+## 配置归属
+
+| 内容 | 用户目录下的文件 |
+| --- | --- |
+| 个人助理 | `agents/assistant.toml` |
+| 好友身份、工具、专属指令 | `abilities/friends/<id>.toml` |
+| 群聊名称、成员、模式与回复限制 | `abilities/teams/<id>.toml` |
+| 通用指令、协作模式和工具纠错提示 | `prompts.toml` |
+| 模型、平台、发现服务和排序模型 | `models.toml` |
+| 默认模型选择与匹配规则 | `app.toml`、`media.toml` |
+
+好友和群聊的 Markdown 介绍保留个人补充内容。程序只在缺少文件时生成初始介绍。旧版好友升级时，只有匹配旧标题的行会随内置名称更新。内置好友能申请的专属工具由程序包内的好友定义和工具声明共同限定，用户编辑配置不能扩大专属权限。

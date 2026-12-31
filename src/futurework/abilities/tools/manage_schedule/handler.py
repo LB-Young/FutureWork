@@ -19,7 +19,7 @@ def run(args: dict, config: dict, scope=None, agent_service=None, group_service=
         target_kind = args.get("target_kind", scope.kind if scope else ASSISTANT)
         target_id = args.get("target_id", scope.id if scope else ASSISTANT)
         if scope and (target_kind, target_id) != (scope.kind, scope.id) and scope.kind != ASSISTANT:
-            raise ValueError("only XiaoWei can schedule another conversation")
+            raise ValueError("only the assistant can schedule another conversation")
         if target_kind == FRIEND and agent_service is not None:
             target = agent_service.database.agent(target_id)
             if not target or target["status"] != "active":

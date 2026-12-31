@@ -1,0 +1,265 @@
+# Built-in model-facing tools. The dispatcher owns execution and validates grants.
+# Public and retry-safe are opt-in. Skill-backed tools use their own manifests.
+
+[delegate_task]
+private = true
+service = "delegation"
+description = "Assign a task to an existing Agent friend or Team; the assistant only. When find_friends_and_teams is granted, use it with query=task to search candidates, then set target_kind and target_id to the chosen fixed target. If none fits, use manage_friend or manage_team first. Assign at most once per recipient for each user message. Include the full goal in that assignment, then report actual results and blockers."
+required = ["request"]
+[delegate_task.properties]
+request = { type = "string" }
+target_kind = { type = "string", enum = ["auto", "agent", "group"] }
+target_id = { type = "string" }
+
+[manage_running_tasks]
+private = true
+service = "delegation"
+description = "List running delegated tasks (operation=list), or stop one by exact task_id (operation=cancel). the assistant personal chat only. After cancellation ask the user for correction or process their new instructions as a fresh task."
+required = ["operation"]
+[manage_running_tasks.properties]
+operation = { type = "string", enum = ["list", "cancel"] }
+task_id = { type = "string" }
+
+[manage_friend]
+private = true
+service = "agent"
+description = "Create a friend (operation=create, name, role, model, tools, skills, optional workflows and mcp) only after all requested abilities exist; inspect and provision missing ones first. Or update an existing friend's identity Markdown (operation=update, friend_id, identity object with role, personality, responsibilities, capabilities_description or working_style). Only the assistant's personal chat may call this tool. Requires approval."
+required = []
+[manage_friend.properties]
+operation = { type = "string", enum = ["create", "update"] }
+friend_id = { type = "string" }
+identity = { type = "object" }
+name = { type = "string" }
+role = { type = "string" }
+model = { type = "string" }
+tools = { type = "array", items = { type = "string" } }
+skills = { type = "array", items = { type = "string" } }
+workflows = { type = "array", items = { type = "string" } }
+mcp = { type = "array", items = { type = "string" } }
+capabilities = { type = "object" }
+
+[provision_ability]
+private = true
+description = "Inspect installed abilities (operation=inspect), or create exactly one missing local Tool, MCP or Workflow after approval (operation=create, kind, id, spec). Tool spec: description, properties, required, Python script starting with a module docstring and defining run(args, config). MCP spec: command, args, env names. Workflow spec: steps. Never overwrite an installed ability. Only the ability expansion engineer's private chat may use this tool."
+required = ["operation"]
+[provision_ability.properties]
+operation = { type = "string", enum = ["inspect", "create"] }
+kind = { type = "string", enum = ["tool", "mcp", "workflow"] }
+id = { type = "string" }
+spec = { type = "object" }
+
+[manage_team]
+private = true
+service = "group"
+description = "Create a Team (operation=create, name, member_ids, mode) or update one (operation=update, team_id, changes object with optional name, member_ids, mode, purpose, collaboration_rules). Only the assistant's personal chat may call this tool; approval required."
+required = []
+[manage_team.properties]
+operation = { type = "string", enum = ["create", "update"] }
+team_id = { type = "string" }
+changes = { type = "object" }
+name = { type = "string" }
+member_ids = { type = "array", items = { type = "string" } }
+mode = { type = "string", enum = ["controlled", "swarm"] }
+
+[find_friends_and_teams]
+private = true
+service = "agent"
+description = "List active Agent friends and Teams, or search related friends and Teams for a task. Use query with optional top_k and target_kind=all (default) to compare both friends and Teams before delegating to a fixed target; filter only when the user explicitly narrows the type; without query, list all. the assistant's personal conversation only."
+required = []
+retry_safe = true
+[find_friends_and_teams.properties]
+query = { type = "string" }
+top_k = { type = "integer" }
+target_kind = { type = "string", enum = ["all", "agent", "group"] }
+
+[video_analyze]
+description = "Analyze sampled frames of a workspace video with the vision model."
+required = ["source"]
+public = true
+[video_analyze.properties]
+source = { type = "string" }
+prompt = { type = "string" }
+
+[video_edit]
+description = "Trim and optionally resize a workspace video into an MP4 file."
+required = ["source", "start_seconds", "duration_seconds"]
+public = true
+[video_edit.properties]
+source = { type = "string" }
+start_seconds = { type = "integer" }
+duration_seconds = { type = "integer" }
+width = { type = "integer" }
+
+[mcp_list]
+description = "List tools from an enabled MCP server."
+required = ["server_id"]
+public = true
+[mcp_list.properties]
+server_id = { type = "string" }
+
+[mcp_call]
+description = "Call an advertised tool on an enabled MCP server after user approval."
+required = ["server_id", "tool_name", "arguments"]
+public = true
+[mcp_call.properties]
+server_id = { type = "string" }
+tool_name = { type = "string" }
+arguments = { type = "object" }
+
+[workflow_run]
+description = "Run a workflow explicitly enabled for this Agent; its steps may call other Agents."
+required = ["workflow_id", "input"]
+[workflow_run.properties]
+workflow_id = { type = "string" }
+input = { type = "string" }
+
+[image_analyze]
+description = "Analyze an HTTPS image URL or an image path in the user workspace."
+required = ["image_url"]
+public = true
+[image_analyze.properties]
+image_url = { type = "string" }
+prompt = { type = "string" }
+
+[generate_or_edit_media]
+description = "Generate an image, edit an image, or generate a video. Use a workspace path for OpenAI image edits. Only video models supporting reference images accept a public HTTPS image_url."
+required = ["kind", "prompt"]
+public = true
+[generate_or_edit_media.properties]
+kind = { type = "string", enum = ["image_generation", "image_edit", "video_generation"] }
+prompt = { type = "string" }
+image_url = { type = "string" }
+
+[calculator]
+description = "Evaluate basic arithmetic."
+required = ["expression"]
+public = true
+retry_safe = true
+[calculator.properties]
+expression = { type = "string" }
+
+[read_file]
+description = "Read any accessible local UTF-8 file by absolute or workspace-relative path with optional line bounds."
+required = ["file_path"]
+public = true
+retry_safe = true
+[read_file.properties]
+file_path = { type = "string" }
+offset = { type = "integer" }
+limit = { type = "integer" }
+
+[find_files]
+description = "List local files matching a relative glob. Set path to any local directory, including absolute paths."
+required = ["pattern"]
+public = true
+retry_safe = true
+[find_files.properties]
+pattern = { type = "string" }
+path = { type = "string" }
+limit = { type = "integer" }
+
+[search_file_contents]
+description = "Search text files in any local directory (absolute path supported) with a regular expression."
+required = ["pattern"]
+public = true
+retry_safe = true
+[search_file_contents.properties]
+pattern = { type = "string" }
+path = { type = "string" }
+glob = { type = "string" }
+context = { type = "integer" }
+limit = { type = "integer" }
+
+[write]
+description = "Write a UTF-8 file. Outside authorized directories approval is required."
+required = ["file_path", "content"]
+public = true
+[write.properties]
+file_path = { type = "string" }
+content = { type = "string" }
+
+[edit]
+description = "Replace exact text in a local file. Outside authorized directories approval is required."
+required = ["file_path"]
+public = true
+[edit.properties]
+file_path = { type = "string" }
+old_string = { type = "string" }
+new_string = { type = "string" }
+mode = { type = "string" }
+edits = { type = "array", items = { type = "object" } }
+
+[load_skill]
+description = "Load an enabled Skill's full instructions."
+required = ["name"]
+public = true
+retry_safe = true
+[load_skill.properties]
+name = { type = "string" }
+
+[search_memory]
+description = "Search scoped experience first, then raw messages if no experience matches."
+required = ["query"]
+retry_safe = true
+[search_memory.properties]
+query = { type = "string" }
+limit = { type = "integer" }
+group_id = { type = "string" }
+
+[update_user_profile]
+description = "Record an explicit user fact or preference in the shared 500-character profile."
+required = ["fact"]
+[update_user_profile.properties]
+fact = { type = "string" }
+
+[manage_plan]
+description = "Create or revise plan steps (operation=update, steps, reason), or record one acceptance result (operation=check, step_id, passed, evidence)."
+required = ["operation"]
+public = true
+[manage_plan.properties]
+operation = { type = "string", enum = ["update", "check"] }
+steps = { type = "array", items = { type = "object" } }
+reason = { type = "string" }
+step_id = { type = "string" }
+passed = { type = "boolean" }
+evidence = { type = "string" }
+
+[manage_schedule]
+description = "Create a future request for this conversation (operation=create, prompt, timezone-aware run_at, optional interval_seconds). the assistant may set target_kind and target_id together to deliver directly to an active friend or Team; look up the exact ID with find_friends_and_teams first. On execution the target runs in its own chat, without the assistant delegation. Use operation=list to inspect saved schedules. Creation may require approval; listing does not."
+required = ["operation"]
+public = true
+retry_safe = true
+[manage_schedule.properties]
+operation = { type = "string", enum = ["create", "list"] }
+prompt = { type = "string" }
+run_at = { type = "string" }
+interval_seconds = { type = "integer" }
+target_kind = { type = "string", enum = ["assistant", "agent", "group"] }
+target_id = { type = "string" }
+
+[fetch_webpage]
+description = "Fetch public web page text."
+required = ["url"]
+public = true
+retry_safe = true
+[fetch_webpage.properties]
+url = { type = "string" }
+max_length = { type = "integer" }
+
+[save_webpage_as_markdown]
+description = "Fetch a public page and save Markdown. Outside authorized directories approval is required."
+required = ["url"]
+public = true
+[save_webpage_as_markdown.properties]
+url = { type = "string" }
+output_path = { type = "string" }
+overwrite = { type = "boolean" }
+
+[bash]
+description = "Execute an approved shell command in the workspace."
+required = ["command"]
+public = true
+[bash.properties]
+command = { type = "string" }
+cwd = { type = "string" }
+timeout = { type = "integer" }

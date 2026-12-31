@@ -19,7 +19,7 @@ def test_recovery_does_not_replay_running_steps(tmp_path):
                            ("queued", "assistant", "测试任务", "assigned", utc_now()))
         connection.execute("INSERT INTO tasks VALUES (?, ?, ?, ?, ?)",
                            ("in_progress", "assistant", "另一个任务", "running", utc_now()))
-    worker = TaskRecoveryWorker(database, config, MessageService(database), None)
+    worker = TaskRecoveryWorker(database, config, MessageService(database))
     asyncio.run(worker.recover())
     with database.transaction() as connection:
         status = {row["id"]: row["status"] for row in connection.execute("SELECT id, status FROM tasks")}

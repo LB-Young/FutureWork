@@ -69,12 +69,9 @@ class ModelConfigService:
                 "defaults": {"language": self.config["model"]["default_model"],
                              "decision": self.config["model"].get("decision_model", ""),
                              **{k: self.config["media"]["aliases"].get(k, "") for k in MEDIA_TYPES}},
-                "jev": {k: decision[k] for k in ("url", "model")} if decision else {
-                    "url": os.getenv("FUTUREWORK_SWARM_DECISION_URL", jev.DEFAULT_URL),
-                    "model": os.getenv("FUTUREWORK_SWARM_MODEL", "tev1:0.8b")
-                             if not os.getenv("FUTUREWORK_SWARM_EMBED_URL") else "tev1:0.8b",
-                },
-                "embedding_active": bool(os.getenv("FUTUREWORK_SWARM_EMBED_URL") and not self.config["model"].get("jev") and not self.config["model"].get("decision_model")),
+                "jev": {k: decision[k] for k in ("url", "model")},
+                "embedding_active": decision.get("embedding", False),
+                "discovery_labels": {key: server["label"] for key, server in self.config["models"]["local_servers"].items()},
                 "default_model": self.config["model"]["default_model"],
                 "default_output_tokens": self.config["model"]["max_output_tokens"]}
 
@@ -267,7 +264,7 @@ class ModelConfigService:
             path = self.home / "models.toml"
             document = tomlkit.parse(path.read_text(encoding="utf-8"))
             discovery = None
-            if alias.startswith(("ollama_auto_", "lmstudio_auto_")):
+            if any(alias.startswith(k + "_auto_") for k in self.config["models"]["local_servers"]):
                 discovery = document.get("discovery") or tomlkit.table()
                 excluded = list(discovery.get("excluded_aliases", []))
                 if alias not in excluded:
@@ -294,7 +291,7 @@ class ModelConfigService:
             path = self.home / "models.toml"
             document = tomlkit.parse(path.read_text(encoding="utf-8"))
             discovery = None
-            if name.startswith(("ollama_discovered_", "lmstudio_discovered_")):
+            if any(name.startswith(k + "_discovered_") for k in self.config["models"]["local_servers"]):
                 discovery = document.get("discovery") or tomlkit.table()
                 excluded = list(discovery.get("excluded_providers", []))
                 if name not in excluded:
@@ -320,7 +317,7 @@ class ModelConfigService:
 
         add(self.config["model"]["default_model"], "新建好友的默认模型")
         add(self.config["model"].get("decision_model"), "默认决策模型")
-        add(self.config["assistant"]["model"]["id"], "小未")
+        add(self.config["assistant"]["model"]["id"], self.config["ui"]["assistant_name"])
         for item in self.config["agents"]["seed"]:
             if self.config["agent_execution"].get(item["id"], {}).get("kind", "native") == "native":
                 add(item["model"], item["name"])

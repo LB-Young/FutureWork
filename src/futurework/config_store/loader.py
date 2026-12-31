@@ -10,7 +10,7 @@ from futurework.integrations.model_gateway.types import output_token_limit
 from futurework.extension_system.skill_loader import load_skills
 from futurework.extension_system.workflow_runner import WorkflowRunner
 from futurework.extension_system.mcp_client import MCPClient
-from futurework.kinds import ASSISTANT, CONTROLLED, EXECUTION_KINDS, FRIEND, NATIVE, SWARM, TEAM, HTTP, PROCESS, CLI
+from futurework.kinds import ASSISTANT, CONTROLLED, EXECUTION_KINDS, NATIVE, SWARM, HTTP, PROCESS, CLI
 
 
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -142,7 +142,7 @@ def load_user_config(home: Path) -> dict:
     for name, profile in backends["profiles"].items():
         validate_backend_profile(name, profile, defaults)
     settings = {name: read_toml(home / f"{name}.toml") for name in (
-        "tools", "matching", "planner", "runtime", "context", "extensions"
+        "tools", "prompts", "runtime", "context", "extensions"
     )}
     with files("futurework").joinpath("defaults", "extensions.toml").open("rb") as source:
         extension_defaults = tomllib.load(source)
@@ -193,7 +193,7 @@ def load_user_config(home: Path) -> dict:
         if kind == NATIVE:
             model_config = agent.get("model")
             if not isinstance(model_config, dict):
-                raise ValueError(f"Agent {agent_id} needs a [model] table with id = \"default_fast\"")
+                raise ValueError(f"Agent {agent_id} needs a [model] table with a configured alias")
             model_alias = model_config.get("id")
             if model_alias not in model_aliases:
                 raise ValueError(f"Unknown model alias {model_alias!r} in agent {agent_id}")

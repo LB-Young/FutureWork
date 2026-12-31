@@ -3,6 +3,27 @@
 schema_version = 1
 presets_version = 3
 
+[ranking]
+decision_url = "http://127.0.0.1:11434/v1/systemone"
+decision_model = "tev1:0.8b"
+embedding_model = "nomic-embed-text"
+
+[ranking.embedding_prefixes.nomic]
+query = "search_query: "
+document = "search_document: "
+
+[local_servers.ollama]
+protocol = "ollama"
+label = "Ollama"
+url = "http://127.0.0.1:11434"
+
+[local_servers.lmstudio]
+protocol = "lmstudio"
+label = "LM Studio"
+url = "http://127.0.0.1:1234"
+url_env = "LM_STUDIO_BASE_URL"
+api_key_env = "LM_STUDIO_API_TOKEN"
+
 [providers.deepseek]
 adapter = "openai_chat"
 base_url = "https://api.deepseek.com"

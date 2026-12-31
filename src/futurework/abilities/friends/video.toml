@@ -16,3 +16,6 @@ id = "default_fast"
 "media.video.understand" = 0.9
 "media.video.generate" = 0.9
 "media.video.edit" = 0.9
+
+[upgrade]
+previous_name = "小V"

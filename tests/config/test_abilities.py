@@ -52,7 +52,7 @@ def test_existing_assistant_gets_creation_tools_without_losing_grants(tmp_path):
     home = ensure_home(tmp_path / "home")
     path = home / "agents" / "assistant.toml"
     source = path.read_text(encoding="utf-8")
-    path.write_text(source.replace('"manage_friend", "manage_team", ', ''), encoding="utf-8")
+    path.write_text(source.replace("schema_version = 2", "schema_version = 1").replace('"manage_friend", "manage_team", ', ''), encoding="utf-8")
     ensure_home(home)
     config = load_config(home)
     assert {"delegate_task", "manage_friend", "manage_team", "calculator"}.issubset(
@@ -70,10 +70,9 @@ def test_existing_job_profiles_are_renamed_without_replacing_custom_notes(tmp_pa
         identity.write_text(identity.read_text().replace(f"# {current_name}", f"# {previous_name}") +
                             "\n用户自定义补充。\n")
     planner = home / "app.toml"
-    planner.write_text(planner.read_text().replace('agent_name = "图像工程师"', 'agent_name = "小T"')
-                       .replace('agent_name = "视频工程师"', 'agent_name = "小V"'))
+    original_planner = planner.read_bytes()
     manager_file = home / "abilities/friends/skill_manager.toml"
-    manager_file.write_text(manager_file.read_text().replace('name = "能力拓展工程师"', 'name = "小技"')
+    manager_file.write_text(manager_file.read_text().replace("schema_version = 2", "schema_version = 1").replace('name = "能力拓展工程师"', 'name = "小技"')
                             .replace('"load_skill", "provision_ability"', '"load_skill"'))
     connector_file = home / "abilities/friends/agent_connector.toml"
     connector_file.write_text(connector_file.read_text().replace('name = "Agent 集成工程师"', 'name = "小桥"'))
@@ -93,8 +92,7 @@ def test_existing_job_profiles_are_renamed_without_replacing_custom_notes(tmp_pa
     assert "# 图像工程师" in (home / "memory/agents/image/profile.md").read_text()
     assert "# 视频工程师" in (home / "memory/agents/video/profile.md").read_text()
     assert "用户自定义补充" in (home / "memory/agents/image/profile.md").read_text()
-    assert 'agent_name = "图像工程师"' in planner.read_text()
-    assert 'agent_name = "视频工程师"' in planner.read_text()
+    assert planner.read_bytes() == original_planner
     assert {item["name"] for item in config["agents"]["seed"] if item["id"] in {"image", "video"}} == {
         "图像工程师", "视频工程师"}
     assert {"manage_friend", "manage_team"}.issubset(

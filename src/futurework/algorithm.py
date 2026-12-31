@@ -58,21 +58,6 @@ class TaskPlanner:
             assignments.append(Assignment(
                 capability=rule["capability"], title=rule["title"],
                 agent_id=ranked[0][0] if ranked else None,
-                suggested_name=rule["agent_name"], suggested_role=rule["agent_role"],
+                suggested_name=rule.get("agent_name", rule["title"]), suggested_role=rule.get("agent_role", rule["title"]),
             ))
         return assignments
-
-
-def plan_steps(text: str, config: dict) -> list[dict]:
-    """Compatibility entry point for planner rule consumers."""
-    return TaskPlanner(config).plan_steps(text)
-
-
-def rank_agents(capability: str, agents: list[dict], config: dict) -> list[tuple[str, float]]:
-    """Compatibility entry point for ranking consumers."""
-    return TaskPlanner(config).rank_agents(capability, agents)
-
-
-def assign_steps(text: str, agents: list[dict], config: dict) -> list[Assignment]:
-    """Compatibility entry point for assignment consumers."""
-    return TaskPlanner(config).assign_steps(text, agents)

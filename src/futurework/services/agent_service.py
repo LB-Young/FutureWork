@@ -147,9 +147,8 @@ class AgentService:
         if self.config["models"]["models"][proposal["model"]].get("model_type", "text") not in {"text", "vision"}:
             raise AgentServiceError(422, "请选择支持对话的模型")
         tools = proposal["tools"]
-        available = (set(self.config["permissions"]["available_tools"])
-                     | ({"delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"} if agent_id == ASSISTANT else set())
-                     | ({"provision_ability"} if agent_id == "skill_manager" else set()))
+        available = set(self.config["permissions"]["available_tools"])
+        available.update(self.config["private_tools"].get(agent_id, ()))
         if len(tools) != len(set(tools)) or not set(tools).issubset(available):
             raise AgentServiceError(422, "unknown or duplicate tool")
         if existing["version"] != proposal["expected_version"]:

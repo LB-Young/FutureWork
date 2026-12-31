@@ -38,10 +38,6 @@ from futurework.kinds import ASSISTANT, FRIEND, TEAM, CONTROLLED, NATIVE
 from futurework.integrations.model_gateway.local_discovery import LocalModelDiscovery
 
 
-def new_id() -> str:
-    return str(uuid4())
-
-
 class MessageInput(BaseModel):
     client_message_id: str = Field(min_length=1, max_length=100)
     body: str = Field(min_length=1)
@@ -253,7 +249,7 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
                                group_service=group_service, memory_store=memory_store)
     app.state.task_runtime = task_runtime
     agent_runtime = task_runtime.agent
-    recovery_worker = TaskRecoveryWorker(database, config, message_service, task_runtime)
+    recovery_worker = TaskRecoveryWorker(database, config, message_service)
     scheduler = ScheduleStore(user_home, config["schedule"])
 
     async def scheduled_request(job: dict) -> None:
@@ -293,14 +289,12 @@ def create_app(home: str | Path | None = None, db_path: str | Path | None = None
                        for agent in database.agents()], "assistant": agent_service.assistant(), "groups": database.groups(),
             "ui": config["ui"], "default_model": config["model"]["default_model"],
             "models": [a for a, m in config["models"]["models"].items() if m.get("model_type", "text") in {"text", "vision"}],
-            "model_labels": {alias: ("Ollama · " + model["remote_id"] if alias.startswith("ollama_auto_") else
-                                     "LM Studio · " + model["remote_id"] if alias.startswith("lmstudio_auto_") else alias)
+            "model_labels": {alias: local_models.label(alias, model)
                              for alias, model in config["models"]["models"].items()},
             "local_model_discovery": local_models.status,
             "tools": config["permissions"]["available_tools"],
-            "assistant_tools": list(dict.fromkeys([*config["permissions"]["available_tools"],
-                                                     "delegate_task", "manage_running_tasks", "manage_friend", "manage_team", "find_friends_and_teams"])),
-            "ability_engineer_tools": list(dict.fromkeys([*config["permissions"]["available_tools"], "provision_ability"])),
+            "private_tools": config["private_tools"],
+            "create_friend_prompt": config["agent_instructions"][ASSISTANT]["create_friend"],
             "model_provider": config["model"]["provider"],
             "pending_approval_count": pending_approval_count,
             "extensions": config["installed_extensions"],

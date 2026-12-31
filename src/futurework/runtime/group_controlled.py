@@ -1,4 +1,4 @@
-"""Run a controlled Team with XiaoWei deciding after every member reply."""
+"""Run a controlled Team with the assistant deciding after every member reply."""
 
 import json
 
@@ -8,12 +8,6 @@ from futurework.runtime.agent import Agent
 from futurework.runtime.errors import retry_operation
 from futurework.runtime.task_factory import Task
 from futurework.runtime.team_context import TeamContext
-
-
-SUMMARY_RULE = (
-    "用户能直接看到所有成员回复。默认无需总结，包括成员已说明需要用户补充什么的情况。"
-    "仅当用户明确要求总结、需要整合多方结论、指出分歧或补充尚未说明的重要阻塞时才总结。"
-)
 
 
 class ControlledRuntime:
@@ -26,11 +20,8 @@ class ControlledRuntime:
 
     async def next_member(self, active: list[Agent], text: str, history: list[dict]) -> tuple[Agent | None, bool]:
         roster = "；".join(f"{member.id}={member.name}（{member.role}）" for member in active)
-        prompt = (f"你正在主持本群协作。原始任务：{text}\n可继续指派：{roster}\n"
-                  '阅读最新群聊记录，决定下一步。只返回 JSON：'
-                  '{"action":"delegate","agent_id":"候选ID"} 或 {"action":"finish","needs_summary":false}。'
-                  f'{SUMMARY_RULE}需要总结时将 needs_summary 设为 true。'
-                  '每次只指派一位成员；成员完成后你会再次决策。')
+        prompts = self.context.prompts
+        prompt = prompts["choose"].format(text=text, roster=roster, SUMMARY_RULE=prompts["rule"])
         answer = await self.controller.run(history + [{"from": "me", "text": prompt}], self.context.scope)
         try:
             decision = json.loads(answer)
@@ -89,10 +80,7 @@ class ControlledRuntime:
                     return completed
                 if not attempted:
                     roster = "；".join(f"{m.name}（{m.role}）" for m in available)
-                    direct_prompt = (
-                        f"本群可用成员及职责：{roster}。无需介绍调度过程。"
-                        "请直接回答用户的问题，不要输出调度 JSON，也不要声称已执行任务。"
-                        f"用户问题：{task.params.message}")
+                    direct_prompt = context.prompts["direct"].format(roster=roster, message=task.params.message)
                 break
             attempted.add(chosen.id)
             if await context.member_turn(chosen):
@@ -101,10 +89,8 @@ class ControlledRuntime:
         if not completed and direct_prompt is None:
             raise RuntimeError("no team member completed a reply")
         history = context.history()
-        prompt = direct_prompt or (
-            f"原始任务：{task.params.message}\n{SUMMARY_RULE}"
-            "无需总结时只返回 NO_SUMMARY。否则请简短汇报本轮结果，仅依据实际回复，"
-            "只写需要补充的内容，不介绍路由、分工或自己的名字。")
+        prompt = direct_prompt or context.prompts["summary"].format(
+            message=task.params.message, SUMMARY_RULE=context.prompts["rule"])
         trace.begin("summary", self.controller.name)
         trace.record("group_summary", request={"completed": completed, "calls_before_summary": calls,
                                               "stop_reason": stop})

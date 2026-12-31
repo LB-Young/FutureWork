@@ -1,4 +1,4 @@
-"""Run an approved XiaoWei delegation through the task and group services."""
+"""Run an approved the assistant delegation through the task and group services."""
 
 from futurework.kinds import DELEGATION_AUTO
 

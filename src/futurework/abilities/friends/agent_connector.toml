@@ -7,6 +7,7 @@ personality = "先核对协议和实际命令，再写配置；准确说明验�
 responsibilities = "调查目标 Agent 的非交互入口和输出协议，复用通用 CLI、process 或 HTTP 后端；经审批创建好友与 profile，协助健康检查和真实回合验证。"
 kind = "friend"
 status = "active"
+service = "external_agent"
 tools = ["load_skill", "find_files", "read_file", "search_file_contents"]
 
 [model]
@@ -20,3 +21,6 @@ id = "default_fast"
 
 [extensions]
 skills = ["external-agent-discovery", "external-agent-connect"]
+
+[upgrade]
+previous_name = "小桥"

@@ -37,10 +37,15 @@ def test_workflow_rejects_cycle(tmp_path):
         asyncio.run(runner.run("loop", "input", execute))
 
 
-def test_workflow_api_runs_with_agent_runtime(tmp_path):
+def test_workflow_api_runs_with_agent_runtime(tmp_path, monkeypatch):
     """The public endpoint invokes configured Agents and saves their replies."""
     app = create_app(tmp_path)
-    app.state.config["model"]["provider"] = "mock"
+    from futurework.integrations.model_gateway.types import ModelResult
+
+    async def reply(self, request):
+        return ModelResult(text="已生成发布方案")
+
+    monkeypatch.setattr("futurework.integrations.model_gateway.gateway.ModelGateway.generate", reply)
     with TestClient(app) as client:
         response = client.post("/api/v1/workflows/product_launch/runs", json={"input": "测试发布"})
         assert response.status_code == 201

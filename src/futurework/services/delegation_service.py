@@ -1,4 +1,4 @@
-"""Execute XiaoWei's explicit delegation tool requests against friends or teams."""
+"""Execute the assistant's explicit delegation tool requests against friends or teams."""
 
 import json
 from time import monotonic
@@ -16,7 +16,7 @@ from futurework.kinds import ASSISTANT, FRIEND, TEAM, DELEGATION_AUTO
 
 
 class DelegationService:
-    """Create a durable task only after XiaoWei actually calls delegate_task."""
+    """Create a durable task only after the assistant actually calls delegate_task."""
 
     def __init__(self, database, config: dict, message_service,
                  agent_runtime, team_runtime) -> None:
@@ -29,7 +29,7 @@ class DelegationService:
         self.running: dict[str, asyncio.Task] = {}
 
     def list_running(self) -> list[dict]:
-        """Show exact IDs and requests so XiaoWei can select the right task."""
+        """Show exact IDs and requests so the assistant can select the right task."""
         with self.database.transaction() as connection:
             return [dict(row) for row in connection.execute(
                 "SELECT id, conversation_id, request, status, created_at FROM tasks WHERE status='running' ORDER BY created_at DESC")]
@@ -51,7 +51,7 @@ class DelegationService:
                                         f"任务 {task_id} 已终止。请发送修复指令，说明需要调整的地方。", task_id=task_id)
             if row["conversation_id"] != ASSISTANT:
                 self.message_service.insert(connection, row["conversation_id"], "system", "系统",
-                                            "小未已终止此任务。", task_id=task_id)
+                                            f"{self.config['ui']['assistant_name']}已终止此任务。", task_id=task_id)
             self.database.emit(connection, "task.updated", {"task_id": task_id, "status": "cancelled"})
         runner.cancel()
         return {"task_id": task_id, "status": "cancelled"}
@@ -114,7 +114,7 @@ class DelegationService:
     async def _run_steps(self, task_id: str, request: str, steps: list) -> str:
         outputs = []
         for step_id, agent, title in steps:
-            prompt = f"{self.config['execution']['step_instruction']}\n总任务：{request}\n子任务：{title}"
+            prompt = f"{self.config['prompts']['agent']['step']}\n总任务：{request}\n子任务：{title}"
             with self.database.transaction() as connection:
                 connection.execute("UPDATE task_steps SET status='running' WHERE id=?", (step_id,))
                 assignment = self.message_service.insert(

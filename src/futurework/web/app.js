@@ -261,7 +261,7 @@ function updateCompactButton() {
   const busy = compacting.has(selected);
   const blocked = running.has(selected) || [...sending.values()].includes(selected);
   const native = agents.some(a => a.id === selected && a.execution_kind === 'native');
-  const model = native ? '当前好友的模型' : '小未的模型';
+  const model = native ? '当前好友的模型' : bootstrap.ui.assistant_name + "的模型";
   button.disabled = busy || blocked;
   button.setAttribute('aria-busy', String(busy));
   button.querySelector('span').textContent = busy ? '压缩中…' : '压缩上下文';
@@ -299,6 +299,10 @@ function renderChat() {
   const item = itemById(selected);
   if (!assistant && !item) { selected = 'assistant'; return renderChat(); }
   $('#chatAvatar').outerHTML = assistant ? '<div class="avatar assistant-avatar" id="chatAvatar">✦</div>' : `<div class="avatar" id="chatAvatar" style="background:${item.color};color:${item.ink}">${escapeHtml(item.icon)}</div>`;
+  const home = $('#homeButton');
+  home.querySelector('.rail-label').textContent = bootstrap.ui.assistant_name;
+  home.setAttribute('aria-label', bootstrap.ui.assistant_name + '对话');
+  home.title = '打开' + bootstrap.ui.assistant_name + '对话';
   $('#chatTitle').innerHTML = assistant ? `${escapeHtml(bootstrap.ui.assistant_name)} <span class="assistant-label">${escapeHtml(bootstrap.ui.assistant_role)}</span>` : `${escapeHtml(item.name)} <span class="assistant-label">${agents.includes(item) ? 'Agent 好友' : '协作群聊'}</span>`;
   $('#chatTitle').insertAdjacentHTML('beforeend', statusLabel(selected));
   const more = $('#chatMore');
@@ -311,7 +315,7 @@ function renderChat() {
     status.insertAdjacentHTML('afterend', '<span class="group-speaker" role="status"></span>');
     updateGroupSpeaker();
   }
-  $('#chatSubtitle').textContent = `${assistant ? '在线 · 随时为你协调团队' : item.role}${bootstrap.model_provider === 'mock' ? ' · 本地演示模式' : ''}`;
+  $('#chatSubtitle').textContent = `${assistant ? '在线 · 随时为你协调团队' : item.role}`;
   $('#agentSettings').hidden = !assistant && !agents.includes(item);
   $('#messageInput').placeholder = assistant ? `给${bootstrap.ui.assistant_name}发消息，或安排一个任务…` : `给${item.name}发消息…`;
   $('#suggestions').hidden = !assistant || messages.length > 0;
@@ -623,7 +627,8 @@ const abilityDefaults = [
 ];
 
 function showDiscovery(status) {
-  $('#scanStatus').textContent = 'Ollama · ' + status.ollama + '　LM Studio · ' + status.lmstudio;
+  $('#scanStatus').textContent = Object.entries(status).map(([name, value]) =>
+    (modelCatalog?.discovery_labels?.[name] || name) + ' · ' + value).join('　');
 }
 
 function renderDefaults() {
@@ -647,8 +652,7 @@ function renderDefaults() {
       else select.add(new Option(modelCatalog.embedding_active ? '当前使用向量排序' : '当前配置 · ' + legacy.model, ''));
     }
     for (const m of models) {
-      const provider = m.provider.startsWith('ollama_discovered_') ? 'Ollama' :
-        m.provider.startsWith('lmstudio_discovered_') ? 'LM Studio' : m.provider;
+      const provider = modelCatalog.discovery_labels?.[m.provider.split('_discovered_')[0]] || m.provider;
       select.add(new Option(provider + ' · ' + m.remote_id + (m.alias.includes('_auto_') ? '' : ' (' + m.alias + ')'), m.alias));
     }
     if (current && !models.some(m => m.alias === current)) select.add(new Option('不可用 · ' + current, current));
@@ -862,7 +866,7 @@ function openSettings() {
   modelSelect.value = agent.model || bootstrap.models[0] || '';
   if (!modelSelect.value) modelSelect.add(new Option('暂无可用模型', ''));
   $('#approvalToggle').checked = agent.approval;
-  const configurableTools = agent.id === 'assistant' ? bootstrap.assistant_tools : agent.id === 'skill_manager' ? bootstrap.ability_engineer_tools : bootstrap.tools;
+  const configurableTools = [...new Set([...bootstrap.tools, ...(bootstrap.private_tools[agent.id] || [])])];
   $('#toolToggles').innerHTML = configurableTools.map((tool) => `<label class="setting-row"><span><strong>${escapeHtml(tool)}</strong></span><input type="checkbox" data-tool="${escapeHtml(tool)}" ${agent.tools.includes(tool) ? 'checked' : ''}/><span class="switch"></span></label>`).join('');
   for (const [kind, container] of [['skills', 'skillToggles'], ['workflows', 'workflowToggles'], ['mcp', 'mcpToggles']]) {
     const ids = [...new Set((bootstrap.extensions?.[kind] || []).map((path) => {
@@ -948,7 +952,9 @@ async function createAgent() {
   const missing = $('#newAgentNeeds').value.trim();
   try {
     if (missing) {
-      const prompt = `请创建一位 Agent 好友，名称：${name}；职责：${role}；模型：${abilities.model}。已选能力：Tool ${abilities.tools.join('、') || '无'}；Skill ${abilities.skills.join('、') || '无'}；Workflow ${abilities.workflows.join('、') || '无'}；MCP ${abilities.mcp.join('、') || '无'}。还需要补齐：${missing}。请委派能力拓展工程师先查询本机能力，搜索、安装或逐项创建缺失的 Tool、Skill、MCP、Workflow，并完成审批与验证。确认能力可用后再创建好友并赋予相应权限；失败时说明未完成的能力。`;
+      const fields = { name, role, model: abilities.model, missing };
+      for (const key of ['tools', 'skills', 'workflows', 'mcp']) fields[key] = abilities[key].join('、') || '无';
+      const prompt = bootstrap.create_friend_prompt.replace(/\{(\w+)\}/g, (_, key) => fields[key] ?? '');
       closeOverlays();
       await selectConversation('assistant');
       const clientMessageId = crypto.randomUUID();
@@ -962,7 +968,7 @@ async function createAgent() {
       $('#newAgentName').value = '';
       $('#newAgentRole').value = '';
       $('#newAgentNeeds').value = '';
-      showToast('已交给小未补齐能力并创建好友，请在小未对话中查看进度与审批');
+      showToast(`已交给${bootstrap.ui.assistant_name}补齐能力并创建好友，请在助理对话中查看进度与审批`);
       return;
     }
     const agent = await api('/agents', { method: 'POST', body: JSON.stringify({ name, role, ...abilities }) });
@@ -1201,7 +1207,7 @@ let editingGroup = null;
 function updateModeHint() {
   $('#groupModeHint').textContent = $('#groupMode').value === 'swarm'
     ? '群成员自主参与、协作和交接任务。'
-    : '小未负责协调、分配任务和汇总结果。';
+    : bootstrap.ui.assistant_name + "负责协调、分配任务和汇总结果。";
 }
 
 function openGroupModal(group = null) {

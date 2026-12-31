@@ -8,7 +8,6 @@ from futurework.api.app import create_app
 from futurework.home import ensure_home
 from futurework.integrations.model_gateway.types import ModelResult, ToolCall
 from futurework.integrations.model_gateway.gateway import ModelGateway
-from futurework.runtime.agent_executor import AgentRuntime
 from futurework.runtime.tool_approvals import ToolApprovalStore
 from futurework.database import utc_now
 

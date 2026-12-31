@@ -1,15 +1,13 @@
 """Recover persisted delegated tasks after a service restart without replaying uncertain calls."""
 
 
-
 class TaskRecoveryWorker:
     """Mark legacy unfinished assignments uncertain instead of replaying side effects."""
 
-    def __init__(self, database, config: dict, message_service, task_runtime) -> None:
+    def __init__(self, database, config: dict, message_service) -> None:
         self.database = database
         self.config = config
         self.message_service = message_service
-        self.task_runtime = task_runtime
 
     async def recover(self) -> None:
         """Run once on startup; old queued and running steps may have side effects."""

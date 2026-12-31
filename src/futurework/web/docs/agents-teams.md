@@ -74,7 +74,7 @@ agent_id = "assistant"
 
 小未需要委派时，应先调用 `find_friends_and_teams` 查询当前好友和群聊，再按职责、能力和成员选择固定目标，调用 `delegate_task`。她会在自己的对话中先展示分派进度，并以“小未”的身份向目标会话发送任务消息。目标好友或群聊的结果会留在对应会话，小未再向你汇报。
 
-若没有合适好友，小未可以提出创建建议并使用 `manage_friend`，但 `delegate_task` 不会暗中创建好友。`auto` 兼容模式只按 `planner.toml` 的规则匹配已有好友，不会自动选择群聊。候选分数只是排序依据，仍需确认目标模型或外部执行器可用。
+若没有合适好友，小未可以提出创建建议并使用 `manage_friend`，但 `delegate_task` 不会暗中创建好友。`auto` 兼容模式只按 `app.toml` 中的 `planner` 规则匹配已有好友，不会自动选择群聊。候选分数只是排序依据，仍需确认目标模型或外部执行器可用。
 
 创建原生好友时可以在弹窗中同时选择模型、Tool、Skill、Workflow 和 MCP。填入“还缺少的能力”后，页面会将名称、职责、已选配置和缺口作为任务发给小未；她先委派能力拓展工程师调用 `provision_ability(operation="inspect")` 核对本机能力。现成能力直接授权；缺少 Skill 时委派能力拓展工程师使用 `skill_find` 搜索三个平台，比较候选后通过 `skill_install` 安装，找不到合适来源则用 `skill_create` 创建。缺少 Tool、MCP 或 Workflow 时，能力拓展工程师调用 `provision_ability(operation="create")` **逐项**生成到用户目录，每项需要单独审批，成功后才调用 `manage_friend` 创建好友。若任何能力安装、验证或审批失败，应说明缺口，不创建一个功能不全的好友。
 

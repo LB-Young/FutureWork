@@ -22,10 +22,13 @@ from futurework.kinds import ASSISTANT, FRIEND, TEAM
 class MemoryStore:
     """Keep raw source logs separate from per-scope experience and profile files."""
 
-    def __init__(self, home: Path, settings: dict | None = None, assistant_name: str = "小未") -> None:
+    def __init__(self, home: Path, settings: dict | None = None, assistant_name: str | None = None) -> None:
         self.home = home
         self.settings = settings or {}
-        self.assistant_name = assistant_name
+        definition = home / "agents" / "assistant.toml"
+        if assistant_name is None and definition.is_file():
+            assistant_name = tomllib.loads(definition.read_text(encoding="utf-8")).get("name")
+        self.assistant_name = assistant_name or ASSISTANT
         self.summarizer = ExperienceSummarizer(self.settings)
         self.lock = threading.RLock()
         self.seen_ids: set[str] = set()
@@ -50,8 +53,6 @@ class MemoryStore:
         """Keep friend identity in its private memory directory."""
         if scope.kind == ASSISTANT:
             return self.home / "agents" / "assistant.md"
-        if scope.kind == FRIEND:
-            return self.directory(scope) / "profile.md"
         return self.directory(scope) / "profile.md"
 
     def definition_path(self, scope: ScopeKey) -> Path:

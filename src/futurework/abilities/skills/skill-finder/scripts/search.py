@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import os
 import re
-import shutil
-import tempfile
-import zipfile
-from pathlib import Path, PurePosixPath
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 

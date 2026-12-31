@@ -1,16 +1,24 @@
 """Choice probabilities from a Jev-compatible System One endpoint."""
 
+import os
+
 import httpx
 
 from futurework.integrations.model_gateway.credentials import api_key
 
-DEFAULT_URL = "http://127.0.0.1:11434/v1/systemone"
 
-
-def decision_settings(config: dict) -> dict | None:
+def decision_settings(config: dict) -> dict:
     alias = config["model"].get("decision_model")
     if not alias:
-        return config["model"].get("jev")
+        if config["model"].get("jev"):
+            return config["model"]["jev"]
+        defaults = config["models"]["ranking"]
+        embedding = os.getenv("FUTUREWORK_SWARM_EMBED_URL")
+        model = os.getenv("FUTUREWORK_SWARM_MODEL", defaults["embedding_model" if embedding else "decision_model"])
+        prefixes = next((pair for name, pair in defaults["embedding_prefixes"].items()
+                         if name.casefold() in model.casefold()), {})
+        return {"embedding": bool(embedding), "prefixes": prefixes, "model": model,
+                "url": embedding or os.getenv("FUTUREWORK_SWARM_DECISION_URL", defaults["decision_url"])}
     model = config["models"]["models"][alias]
     provider = config["models"]["providers"][model["provider"]]
     base = provider["base_url"].rstrip("/")
@@ -20,7 +28,7 @@ def decision_settings(config: dict) -> dict | None:
 
 async def choice_probabilities(
     *, state: str, question: str, instructions: str, criteria: dict[str, str],
-    model: str, url: str = DEFAULT_URL, provider: dict | None = None,
+    model: str, url: str, provider: dict | None = None,
 ) -> dict[str, float]:
     """Return probabilities keyed by caller-supplied option IDs."""
     if not 2 <= len(criteria) <= 26:

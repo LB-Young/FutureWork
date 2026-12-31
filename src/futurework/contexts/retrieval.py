@@ -61,7 +61,7 @@ class MemoryRetriever:
 
     def search(self, query: str, scope: ScopeKey, actor_id: str, *,
                group_id: str | None = None, limit: int = 5) -> MemorySearchResult:
-        """Search only the caller's scope or an explicitly named group for XiaoWei."""
+        """Search only the caller's scope or an explicitly named group for the assistant."""
         if not isinstance(query, str) or not query.strip() or len(query) > self.settings["search_max_query_chars"]:
             raise ValueError("invalid memory search query")
         if type(limit) is not int or limit < 1:

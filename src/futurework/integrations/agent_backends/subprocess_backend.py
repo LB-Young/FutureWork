@@ -18,7 +18,8 @@ from futurework.kinds import PROCESS, CLI
 class SubprocessBackend:
     """Execute one declarative CLI profile or the cooperative JSONL process protocol."""
 
-    def __init__(self, kind: str, profile: dict):
+    def __init__(self, kind: str, profile: dict, prompt_template: str = "{prompt}"):
+        self.prompt_template = prompt_template
         self.progress = {}
         self.kind = kind
         self.profile = profile
@@ -26,10 +27,9 @@ class SubprocessBackend:
     def trace_input(self, request: AgentRequest) -> dict:
         """Return the exact CLI prompt and bounded history used for this turn."""
         history = request.recent_history(self.profile.get("history_messages", 20))
-        prompt = (f"你是{request.name}。职责：{request.role}。仅依据以下当前会话材料完成请求。\n"
-                  + "\n".join(f"{item.get('speaker', item.get('from', '消息'))}: {item.get('text', '')}"
-                              for item in history)
-                  + f"\n当前请求：{request.prompt}")
+        transcript = "\n".join(f"{item.get('speaker', item.get('from', '消息'))}: {item.get('text', '')}"
+                               for item in history)
+        prompt = self.prompt_template.format(name=request.name, role=request.role, history=transcript, prompt=request.prompt)
         session_id = str(uuid5(NAMESPACE_URL, f"futurework:{request.agent_id}:{request.scope_type}:{request.scope_id}"))
         return {"prompt": prompt, "message": request.prompt, "history": history,
                 "scope_id": request.scope_id, "session_id": session_id}

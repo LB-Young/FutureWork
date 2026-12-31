@@ -1,4 +1,4 @@
-"""Create a configured friend or revise its long-term identity for XiaoWei."""
+"""Create a configured friend or revise its long-term identity for the assistant."""
 
 import json
 

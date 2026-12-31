@@ -14,6 +14,7 @@ class TeamContext:
         self.trace = trace
         self.scope = trace.scope
         self.history_limit = config["server"]["message_history_limit"]
+        self.prompts = config["prompts"]["swarm" if swarm else "controlled"]
         self.retry = config["retry"]["team_retry"]
         settings = config["group_reply"].get(self.scope.id, {})
         defaults = config["runtime"]
