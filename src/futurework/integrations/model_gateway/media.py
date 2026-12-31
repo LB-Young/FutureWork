@@ -1,9 +1,10 @@
-"""Execute configured DashScope and OpenRouter media models with bounded polling."""
+"""Execute configured media models with bounded polling."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import re
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -35,16 +36,17 @@ class MediaGateway:
         alias = self.alias_for(kind)
         model = self.config["models"]["models"][alias]
         provider = self.config["models"]["providers"][model["provider"]]
-        key = api_key(provider)
-        if not key and not provider.get("allow_no_key", False):
-            raise RuntimeError(f"缺少模型密钥环境变量 {provider.get('api_key_env', '')}")
-        if image_url and kind != "image_edit":
-            raise ValueError("只有图片编辑接受原图")
-        if kind == "image_edit" and not image_url:
-            raise ValueError("图片编辑需要 image_url")
         extra = model.get("extra_body", {})
         protocol = extra.get("protocol", "")
-        base = model.get("base_url", provider["base_url"])
+        base = model.get("base_url", provider["base_url"]).rstrip("/")
+        group_env = extra.get("api_key_env") if base == "https://www.zhongkey.com/v1" else None
+        key = (api_key({"api_key_env": group_env}) if group_env else "") or api_key(provider)
+        if not key and not provider.get("allow_no_key", False):
+            raise RuntimeError(f"缺少模型密钥环境变量 {provider.get('api_key_env', '')}")
+        if image_url and kind != "image_edit" and protocol != "zhongkey_video":
+            raise ValueError("当前模型不支持参考图")
+        if kind == "image_edit" and not image_url:
+            raise ValueError("图片编辑需要 image_url")
         headers = {"Authorization": f"Bearer {key}", **provider.get("extra_headers", {})}
         timeout = self.config["media"]["request_timeout_seconds"]
         async with httpx.AsyncClient(timeout=timeout, transport=self.transport) as client:
@@ -56,7 +58,7 @@ class MediaGateway:
                 parameters = extra.get("parameters", {})
                 if parameters:
                     payload["parameters"] = parameters
-                response = await client.post(base.rstrip("/") + "/" + extra["endpoint"].lstrip("/"),
+                response = await client.post(base + "/" + extra["endpoint"].lstrip("/"),
                                              headers={**headers, "X-DashScope-Async": "enable"}, json=payload)
                 response.raise_for_status()
                 data = response.json()
@@ -68,15 +70,30 @@ class MediaGateway:
                     if time.monotonic() >= deadline:
                         return {"status": "PENDING", "task_id": task_id, "urls": [], "saved_paths": []}
                     await asyncio.sleep(self.config["media"]["poll_interval_seconds"])
-                    response = await client.get(base.rstrip("/") + "/tasks/" + task_id, headers=headers)
+                    response = await client.get(base + "/tasks/" + task_id, headers=headers)
                     response.raise_for_status()
                     data = response.json()
                 status = data["output"]["task_status"]
                 if status != "SUCCEEDED":
                     raise RuntimeError(f"媒体任务 {task_id} 失败：{status}")
-            elif protocol == "openrouter_images":
+            elif protocol in {"zhongkey_video", "openai_video"}:
+                return await self._video(client, base, headers, model, prompt, image_url)
+            elif protocol == "openai_images" and kind == "image_edit":
+                from .vision import VisionGateway
+                source = VisionGateway(self.config)._image_url(image_url)
+                if not source.startswith("data:"):
+                    raise ValueError("中科云图片编辑需要工作区内的图片文件")
+                mime, encoded = source[5:].split(";base64,", 1)
+                response = await client.post(base + "/images/edits", headers=headers,
+                                             data={"model": model["remote_id"], "prompt": prompt},
+                                             files={"image": (Path(image_url).name, base64.b64decode(encoded), mime)})
+                response.raise_for_status()
+                data = response.json()
+                task_id = ""
+            elif protocol in {"openrouter_images", "openai_images"}:
+                endpoint = "/images/generations" if protocol == "openai_images" else "/images"
                 payload = {"model": model["remote_id"], "prompt": prompt, **extra.get("parameters", {})}
-                response = await client.post(base.rstrip("/") + "/" + extra.get("endpoint", "/images").lstrip("/"),
+                response = await client.post(base + "/" + extra.get("endpoint", endpoint).lstrip("/"),
                                              headers=headers, json=payload)
                 response.raise_for_status()
                 data = response.json()
@@ -85,6 +102,8 @@ class MediaGateway:
                 raise ValueError(f"不支持的媒体协议：{protocol}")
             urls = self._urls(data)
             saved = self._save_base64(data)
+            if protocol == "openai_images" and not (urls or saved):
+                raise RuntimeError("图片服务未返回图片地址或数据")
             return {"status": "SUCCEEDED", "task_id": task_id, "urls": urls, "saved_paths": saved,
                     "artifact_urls": ["/api/v1/artifacts/media/" + Path(path).name for path in saved]}
 
@@ -128,3 +147,68 @@ class MediaGateway:
                     visit(child)
         visit(data)
         return paths
+
+    async def _video(self, client, base, headers, model, prompt, image_url):
+        extra = model["extra_body"]
+        native = extra["protocol"] == "zhongkey_video"
+        payload = {**extra.get("parameters", {}), "model": model["remote_id"]}
+        if native:
+            endpoint = base.removesuffix("/v1") + "/api/v3/contents/generations/tasks"
+            content = [{"type": "text", "text": prompt}]
+            if image_url:
+                url = httpx.URL(image_url)
+                if url.scheme != "https" or not url.host or url.userinfo:
+                    raise ValueError("视频参考图需要公网可访问的 HTTPS 地址")
+                role = "first_frame" if model["remote_id"].startswith("kling_") else "reference_image"
+                content.append({"type": "image_url", "image_url": {"url": image_url}, "role": role})
+            response = await client.post(endpoint, headers=headers, json={**payload, "content": content})
+        else:
+            endpoint = base + "/videos"
+            fields = {**payload, "prompt": prompt}
+            response = await client.post(endpoint, headers=headers,
+                                         files={key: (None, str(value)) for key, value in fields.items()})
+        response.raise_for_status()
+        data = response.json()
+        task_id = data.get("id") or data.get("task_id")
+        if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", task_id):
+            raise RuntimeError("视频服务未返回有效任务 ID")
+        task_url = f"{endpoint}/{task_id}"
+        deadline = time.monotonic() + self.config["media"]["task_timeout_seconds"]
+        while True:
+            status = str(data.get("status", "queued")).lower()
+            if status in {"completed", "succeeded", "success"}:
+                break
+            if status in {"failed", "cancelled", "canceled", "expired", "error"} or data.get("error"):
+                raise RuntimeError(f"视频任务 {task_id} 失败：{status}")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {"status": "PENDING", "task_id": task_id, "urls": [], "saved_paths": [], "artifact_urls": []}
+            await asyncio.sleep(min(remaining, self.config["media"]["poll_interval_seconds"]))
+            response = await client.get(task_url, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+
+        urls = self._urls(data.get("content", {}) if native else data)
+        saved = []
+        if not urls:
+            if native:
+                raise RuntimeError(f"视频任务 {task_id} 未返回视频地址")
+            # OpenAI video jobs can expose the file via a separate authenticated endpoint.
+            async with client.stream("GET", task_url + "/content", headers=headers) as response:
+                if response.is_redirect and response.headers.get("location", "").startswith("https://"):
+                    urls.append(response.headers["location"])
+                else:
+                    response.raise_for_status()
+                    video = bytearray()
+                    async for block in response.aiter_bytes():
+                        if len(video) + len(block) > self.config["media"]["max_video_bytes"]:
+                            raise ValueError("生成视频超过文件大小限制")
+                        video.extend(block)
+                    if video[4:8] != b"ftyp":
+                        raise RuntimeError(f"视频任务 {task_id} 未返回 MP4 文件")
+                    path = Path(self.config["home"]) / "data" / "media" / f"{uuid4().hex}.mp4"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(video)
+                    saved.append(str(path))
+        return {"status": "SUCCEEDED", "task_id": task_id, "urls": urls, "saved_paths": saved,
+                "artifact_urls": ["/api/v1/artifacts/media/" + Path(path).name for path in saved]}

@@ -39,3 +39,19 @@
 在「设置 → 模型服务」选择 `zhongkey`，保存[中科云](https://www.zhongkey.com) 的 API 令牌。在好友的「配置能力」中选择模型，例如 `zhongkey_deepseek`。升级后首次启动会补充中科云平台和未占用的别名，已有同名平台保持原配置。
 
 平台使用 `openai_chat`，地址为 `https://www.zhongkey.com/v1`。添加其他对话模型时，填写令牌有权使用的原始模型 ID。预设按 64,000 token 估算上下文预算，并启用工具调用。请按实际渠道限制调整窗口，若渠道不支持工具调用，请关闭该选项。
+
+### 中科云图片与视频
+
+在「设置 → 默认模型」中按能力选择预设并保存。升级会保留当前默认模型。
+
+| 能力 | 可选预设 | 输入和结果 |
+| --- | --- | --- |
+| 图片生成 | `zhongkey_gpt_image_2`、GPT Image 2.5 / 2.6 的 Flare 和 Sunburst 版本、`zhongkey_seedream` | 输入提示词，返回图片链接或保存 Base64 图片 |
+| 图片编辑 | `zhongkey_image_edit` | 输入提示词和工作区图片路径，使用 OpenAI 兼容的图片编辑接口，需渠道支持 |
+| 视频生成 | `zhongkey_seedance_2`、`zhongkey_seedance_2_fast`、`zhongkey_seedance_2_mini`、`zhongkey_seedance_2_5`、`zhongkey_seedance_2_5_flash`、`zhongkey_happywan`、`zhongkey_happywan_prime` | 文生视频，可附一张公网 HTTPS 参考图 |
+| 视频生成 | `zhongkey_kling_4_5_preview` | 文生视频，可附一张公网 HTTPS 首帧图 |
+| 视频生成 | `zhongkey_wan3` | 按 OpenAI Videos 协议提交文本，返回链接或保存 MP4，需渠道支持 |
+
+视频默认使用平台令牌。若账号按模型分组，在用户目录的 `.env` 中分别填写 `ZHONGKEY_SEEDANCE_API_KEY`、`ZHONGKEY_HAPPYWAN_API_KEY`、`ZHONGKEY_KLING_API_KEY` 或 `ZHONGKEY_WAN3_API_KEY`，重启后对应分组优先使用独立令牌。
+
+[Seedance 和 HappyWan](https://zhongkey.com/docs/video/) 以及[可灵](https://zhongkey.com/docs/video/kling.html) 预设为 5 秒、480p、16:9，按平台规则计费。参考图地址须在生成期间有效。视频任务超时后返回 PENDING 和任务 ID，可在平台查看进度，重复提交可能再次计费。

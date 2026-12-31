@@ -1,7 +1,7 @@
 # Model aliases and provider instances; keys are environment references only.
 # context_window is the effective input plus output limit of this deployment.
 schema_version = 1
-presets_version = 1
+presets_version = 2
 
 [providers.deepseek]
 adapter = "openai_chat"
@@ -255,3 +255,164 @@ protocol = "openrouter_images"
 endpoint = "/images"
 [models.openrouter_image.extra_body.parameters]
 n = 1
+
+[models.zhongkey_gpt_image_2]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "gpt-image-2"
+model_type = "image_generation"
+supports_tools = false
+[models.zhongkey_gpt_image_2.extra_body]
+protocol = "openai_images"
+
+[models.zhongkey_gpt_image_2_5_flare]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "gpt-image-2.5-flare"
+model_type = "image_generation"
+supports_tools = false
+[models.zhongkey_gpt_image_2_5_flare.extra_body]
+protocol = "openai_images"
+
+[models.zhongkey_gpt_image_2_5_sunburst]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "gpt-image-2.5-sunburst"
+model_type = "image_generation"
+supports_tools = false
+[models.zhongkey_gpt_image_2_5_sunburst.extra_body]
+protocol = "openai_images"
+
+[models.zhongkey_gpt_image_2_6_flare]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "gpt-image-2.6-flare"
+model_type = "image_generation"
+supports_tools = false
+[models.zhongkey_gpt_image_2_6_flare.extra_body]
+protocol = "openai_images"
+
+[models.zhongkey_gpt_image_2_6_sunburst]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "gpt-image-2.6-sunburst"
+model_type = "image_generation"
+supports_tools = false
+[models.zhongkey_gpt_image_2_6_sunburst.extra_body]
+protocol = "openai_images"
+
+[models.zhongkey_seedream]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "doubao-seedream-5-5-261028"
+model_type = "image_generation"
+supports_tools = false
+[models.zhongkey_seedream.extra_body]
+protocol = "openai_images"
+
+[models.zhongkey_image_edit]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "gpt-image-2"
+model_type = "image_edit"
+supports_tools = false
+[models.zhongkey_image_edit.extra_body]
+protocol = "openai_images"
+
+[models.zhongkey_seedance_2]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "seedance_2"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_seedance_2.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_seedance_2_fast]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "seedance_2_fast"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_seedance_2_fast.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_seedance_2_mini]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "seedance_2_mini"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_seedance_2_mini.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_seedance_2_5]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "seedance_2.5"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_seedance_2_5.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_seedance_2_5_flash]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "seedance_2.5_flash"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_seedance_2_5_flash.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_happywan]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "happywan"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_happywan.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_HAPPYWAN_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_happywan_prime]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "happywan_prime"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_happywan_prime.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_HAPPYWAN_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_kling_4_5_preview]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "kling_4.5_preview"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_kling_4_5_preview.extra_body]
+protocol = "zhongkey_video"
+api_key_env = "ZHONGKEY_KLING_API_KEY"
+parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
+
+[models.zhongkey_wan3]
+context_window = 4096
+provider = "zhongkey"
+remote_id = "wan3.0-video"
+model_type = "video_generation"
+supports_tools = false
+[models.zhongkey_wan3.extra_body]
+protocol = "openai_video"
+api_key_env = "ZHONGKEY_WAN3_API_KEY"

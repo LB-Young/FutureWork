@@ -99,7 +99,7 @@ SCHEMAS = {
                      {"workflow_id": {"type": "string"}, "input": {"type": "string"}}, ["workflow_id", "input"]),
     "image_analyze": ("Analyze an HTTPS image URL or an image path in the user workspace.",
                       {"image_url": {"type": "string"}, "prompt": {"type": "string"}}, ["image_url"]),
-    "generate_or_edit_media": ("Generate an image, edit an image, or generate a video using a configured media model.",
+    "generate_or_edit_media": ("Generate an image, edit an image, or generate a video. For Zhongkey use a workspace path for image edits and an optional public HTTPS image_url for Seedance, HappyWan or Kling video.",
                        {"kind": {"type": "string", "enum": ["image_generation", "image_edit", "video_generation"]},
                         "prompt": {"type": "string"}, "image_url": {"type": "string"}}, ["kind", "prompt"]),
     "calculator": ("Evaluate basic arithmetic.", {"expression": {"type": "string"}}, ["expression"]),

@@ -201,3 +201,25 @@ def test_zhongkey_upgrade_preserves_aliases_and_platform_deletion(tmp_path):
     path.write_text(tomlkit.dumps(upgraded))
     ensure_home(home)
     assert "zhongkey" not in tomlkit.parse(path.read_text())["providers"]
+
+
+def test_zhongkey_chat_install_upgrades_only_media(tmp_path):
+    import tomlkit
+
+    home = ensure_home(tmp_path / "home")
+    path = home / "models.toml"
+    media = (home / "media.toml").read_bytes()
+    doc = tomlkit.parse(path.read_text())
+    doc["presets_version"] = 1
+    for name, model in list(doc["models"].items()):
+        if model["provider"] == "zhongkey" and model.get("model_type"):
+            del doc["models"][name]
+    del doc["models"]["zhongkey_kimi"]
+    path.write_text(tomlkit.dumps(doc))
+    ensure_home(home)
+    updated = tomlkit.parse(path.read_text())
+    assert updated["presets_version"] == 2
+    assert "zhongkey_kimi" not in updated["models"]
+    assert updated["models"]["zhongkey_gpt_image_2"]["model_type"] == "image_generation"
+    assert updated["models"]["zhongkey_seedance_2"]["model_type"] == "video_generation"
+    assert (home / "media.toml").read_bytes() == media

@@ -281,14 +281,21 @@ def ensure_home(override: str | Path | None = None) -> Path:
     bundled_models = tomlkit.parse(resource_root.joinpath("models.toml").read_text(encoding="utf-8"))
     user_models = tomlkit.parse(models_file.read_text(encoding="utf-8"))
     changed = False
-    # Install the gateway once. Preserve custom providers, aliases and later deletions.
-    if "presets_version" not in user_models and "providers" in user_models and "models" in user_models:
-        if "zhongkey" not in user_models["providers"]:
-            user_models["providers"]["zhongkey"] = bundled_models["providers"]["zhongkey"]
+    # Only add new presets to the bundled endpoint. Respect deletions and custom aliases.
+    version = user_models.get("presets_version", 0)
+    if version in (0, 1) and "providers" in user_models and "models" in user_models:
+        providers = user_models["providers"]
+        bundled = bundled_models["providers"]["zhongkey"]
+        install = version == 0 and "zhongkey" not in providers
+        if install:
+            providers["zhongkey"] = bundled
+        if install or (version == 1 and providers.get("zhongkey") == bundled):
             for alias, model in bundled_models["models"].items():
-                if model.get("provider") == "zhongkey" and alias not in user_models["models"]:
+                if model.get("provider") != "zhongkey" or alias in user_models["models"]:
+                    continue
+                if install or model.get("model_type") in {"image_generation", "image_edit", "video_generation"}:
                     user_models["models"][alias] = model
-        user_models["presets_version"] = 1
+        user_models["presets_version"] = 2
         changed = True
     for alias, model in user_models.get("models", {}).items():
         reference = bundled_models["models"].get(alias)

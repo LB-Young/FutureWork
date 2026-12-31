@@ -101,3 +101,94 @@ def test_bamboo_credential_reference(tmp_path, monkeypatch):
     monkeypatch.delenv("BAMBOO_TEST_KEY")
     (tmp_path / ".bamboo" / ".env").write_text("BAMBOO_TEST_KEY=local-env-key\n", encoding="utf-8")
     assert api_key({"bamboo_model": "named-model"}) == "local-env-key"
+
+
+@pytest.fixture
+def zhongkey(tmp_path, monkeypatch):
+    config = load_config(ensure_home(tmp_path))
+    config["media"]["poll_interval_seconds"] = 0.001
+    monkeypatch.setenv("ZHONGKEY_API_KEY", "test-main")
+    return config
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_zhongkey_image(zhongkey, tmp_path, edit):
+    import json
+    kind = "image_edit" if edit else "image_generation"
+    zhongkey["media"]["aliases"][kind] = "zhongkey_image_edit" if edit else "zhongkey_gpt_image_2"
+    (tmp_path / "workspace" / "cat.png").write_bytes(b"test-image")
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer test-main"
+        if edit:
+            assert request.url.path == "/v1/images/edits"
+            assert b'test-image' in request.content and b'filename="cat.png"' in request.content
+        else:
+            assert request.url.path == "/v1/images/generations"
+            assert json.loads(request.content) == {"model": "gpt-image-2", "prompt": "cat"}
+        return httpx.Response(200, json={"data": [{"url": "https://example.org/cat.png"}]})
+
+    gateway = MediaGateway(zhongkey, httpx.MockTransport(respond))
+    result = asyncio.run(gateway.generate(kind, "cat", "cat.png" if edit else ""))
+    assert result["urls"] == ["https://example.org/cat.png"]
+
+
+@pytest.mark.parametrize("alias,role", [("seedance_2_mini", "reference_image"), ("happywan", "reference_image"),
+                                       ("kling_4_5_preview", "first_frame")])
+def test_zhongkey_video(zhongkey, monkeypatch, alias, role):
+    import json
+    zhongkey["media"]["aliases"]["video_generation"] = "zhongkey_" + alias
+    monkeypatch.setenv("ZHONGKEY_" + alias.split("_")[0].upper() + "_API_KEY", "test-group")
+    source = "https://example.org/ref.jpg"
+    endpoint = "/api/v3/contents/generations/tasks"
+    statuses = iter(["running", "succeeded"])
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer test-group"
+        if request.method == "POST":
+            assert request.url.path == endpoint
+            payload = json.loads(request.content)
+            assert payload["content"] == [{"type": "text", "text": "cat"},
+                                          {"type": "image_url", "role": role, "image_url": {"url": source}}]
+            assert payload["duration"] == 5
+            return httpx.Response(200, json={"id": "task_1"})
+        assert request.url.path == endpoint + "/task_1"
+        return httpx.Response(200, json={"status": next(statuses), "content": {"video_url": "https://example.org/v.mp4"}})
+
+    gateway = MediaGateway(zhongkey, httpx.MockTransport(respond))
+    result = asyncio.run(gateway.generate("video_generation", "cat", source))
+    assert result["urls"] == ["https://example.org/v.mp4"]
+    with pytest.raises(ValueError, match="HTTPS"):
+        asyncio.run(gateway.generate("video_generation", "cat", "uploads/local.png"))
+
+
+def test_zhongkey_wan_download(zhongkey, tmp_path):
+    zhongkey["media"]["aliases"]["video_generation"] = "zhongkey_wan3"
+    content = b"\x00\x00\x00\x18ftypisom"
+
+    def respond(request):
+        if request.method == "POST":
+            assert request.url.path == "/v1/videos"
+            assert b"wan3.0-video" in request.content
+            return httpx.Response(200, json={"id": "video_1"})
+        if request.url.path == "/v1/videos/video_1":
+            return httpx.Response(200, json={"status": "completed"})
+        assert request.url.path == "/v1/videos/video_1/content"
+        return httpx.Response(200, content=content)
+
+    gateway = MediaGateway(zhongkey, httpx.MockTransport(respond))
+    result = asyncio.run(gateway.generate("video_generation", "cat"))
+    assert (tmp_path / "data/media" / result["artifact_urls"][0].split("/")[-1]).read_bytes() == content
+
+
+def test_zhongkey_video_failure_and_timeout(zhongkey):
+    zhongkey["media"]["aliases"]["video_generation"] = "zhongkey_seedance_2"
+    def respond(request):
+        return httpx.Response(200, json={"id": "task_2"} if request.method == "POST" else {"status": "failed"})
+
+    gateway = MediaGateway(zhongkey, httpx.MockTransport(respond))
+    with pytest.raises(RuntimeError, match="task_2"):
+        asyncio.run(gateway.generate("video_generation", "cat"))
+    zhongkey["media"]["task_timeout_seconds"] = 0
+    result = asyncio.run(gateway.generate("video_generation", "cat"))
+    assert result["status"] == "PENDING" and result["task_id"] == "task_2"
