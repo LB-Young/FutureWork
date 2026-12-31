@@ -18,6 +18,7 @@
 | Claude | `claude_default` | `ANTHROPIC_API_KEY` |
 | 阿里云千问 | `aliyun_qwen_plus` | `DASHSCOPE_API_KEY` |
 | 智谱 | `zhipu_glm` | `ZHIPU_API_KEY` |
+| 中科云 | `zhongkey_deepseek`、`zhongkey_kimi`、`zhongkey_glm`、`zhongkey_minimax`、`zhongkey_gemini` | `ZHONGKEY_API_KEY` |
 | OpenRouter | `openrouter_default` | `OPENROUTER_API_KEY` |
 | Ollama | `ollama_local` | 默认不需要 |
 | LM Studio | 自动发现后生成别名 | 默认不需要；启用认证时填写 `LM_STUDIO_API_TOKEN` |
@@ -32,3 +33,9 @@
 
 
 对话模型默认最多生成 8192 tokens，可在模型设置中单独调整。上下文采用内置模型配置或本地服务报告的上限，接入未提供窗口信息的自定义模型时可填写该模型支持的长度。窗口过小而无法容纳默认输出预算时，FutureWork 使用窗口的一半作为未设定输出上限的回退值，为输入留出空间。已有的模型参数会保留。
+
+## 中科云
+
+在「设置 → 模型服务」选择 `zhongkey`，保存[中科云](https://www.zhongkey.com) 的 API 令牌。在好友的「配置能力」中选择模型，例如 `zhongkey_deepseek`。升级后首次启动会补充中科云平台和未占用的别名，已有同名平台保持原配置。
+
+平台使用 `openai_chat`，地址为 `https://www.zhongkey.com/v1`。添加其他对话模型时，填写令牌有权使用的原始模型 ID。预设按 64,000 token 估算上下文预算，并启用工具调用。请按实际渠道限制调整窗口，若渠道不支持工具调用，请关闭该选项。

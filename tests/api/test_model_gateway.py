@@ -15,7 +15,11 @@ from futurework.integrations.model_gateway.gateway import ModelGateway
 from futurework.integrations.model_gateway.types import ModelRequest, ModelResult
 
 
-def test_deepseek_adapter_uses_environment_and_never_needs_a_file_key(tmp_path, monkeypatch):
+@pytest.mark.parametrize("alias,key_env,url,remote_id", [
+    ("default_fast", "DEEPSEEK_API_KEY", "https://api.deepseek.com/chat/completions", "deepseek-flash"),
+    ("zhongkey_deepseek", "ZHONGKEY_API_KEY", "https://www.zhongkey.com/v1/chat/completions", "deepseek-v4.1-flash"),
+])
+def test_chat_adapter_uses_environment_key(tmp_path, monkeypatch, alias, key_env, url, remote_id):
     home = ensure_home(tmp_path / "home")
     config = load_config(home)
     seen = []
@@ -26,13 +30,13 @@ def test_deepseek_adapter_uses_environment_and_never_needs_a_file_key(tmp_path, 
 
     original_client = httpx.AsyncClient
     monkeypatch.setattr(openai_chat.httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(handle), **kwargs))
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only-key")
-    agent = {"id": "research", "name": "知知", "role": "研究", "model": "default_fast"}
+    monkeypatch.setenv(key_env, "test-only-key")
+    agent = {"id": "research", "name": "知知", "role": "研究", "model": alias}
     answer = asyncio.run(respond(agent, [{"from": "me", "text": "你好"}], config))
     assert answer == "已完成"
-    assert seen[0].url == "https://api.deepseek.com/chat/completions"
+    assert seen[0].url == url
     assert seen[0].headers["authorization"] == "Bearer test-only-key"
-    assert json.loads(seen[0].content)["model"] == "deepseek-flash"
+    assert json.loads(seen[0].content)["model"] == remote_id
     assert json.loads(seen[0].content)["max_tokens"] == 8192
 
 

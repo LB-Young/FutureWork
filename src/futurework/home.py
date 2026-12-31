@@ -281,6 +281,15 @@ def ensure_home(override: str | Path | None = None) -> Path:
     bundled_models = tomlkit.parse(resource_root.joinpath("models.toml").read_text(encoding="utf-8"))
     user_models = tomlkit.parse(models_file.read_text(encoding="utf-8"))
     changed = False
+    # Install the gateway once. Preserve custom providers, aliases and later deletions.
+    if "presets_version" not in user_models and "providers" in user_models and "models" in user_models:
+        if "zhongkey" not in user_models["providers"]:
+            user_models["providers"]["zhongkey"] = bundled_models["providers"]["zhongkey"]
+            for alias, model in bundled_models["models"].items():
+                if model.get("provider") == "zhongkey" and alias not in user_models["models"]:
+                    user_models["models"][alias] = model
+        user_models["presets_version"] = 1
+        changed = True
     for alias, model in user_models.get("models", {}).items():
         reference = bundled_models["models"].get(alias)
         if (reference is not None and "context_window" not in model

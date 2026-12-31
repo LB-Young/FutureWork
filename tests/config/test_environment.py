@@ -19,7 +19,7 @@ def test_init_creates_private_env_and_loads_values(tmp_path, monkeypatch):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     content = path.read_text(encoding="utf-8")
     for name in ("DEEPSEEK_API_KEY", "FUTUREWORK_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-                 "HTTP_PROVIDER_BASE_URL", "OPENROUTER_API_KEY"):
+                 "HTTP_PROVIDER_BASE_URL", "OPENROUTER_API_KEY", "ZHONGKEY_API_KEY"):
         assert f"{name}=" in content
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     path.write_text(content.replace("DEEPSEEK_API_KEY=\n", 'DEEPSEEK_API_KEY="test-local-value"\n'))

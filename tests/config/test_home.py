@@ -173,3 +173,31 @@ def test_custom_model_without_window_is_rejected(tmp_path):
         output.write('\n[models.custom_local]\nprovider = "ollama"\nremote_id = "qwen3:0.6b"\n')
     with pytest.raises(ValueError, match="custom_local.*context_window"):
         validate_home(home)
+
+
+def test_zhongkey_upgrade_preserves_aliases_and_platform_deletion(tmp_path):
+    import tomlkit
+
+    home = ensure_home(tmp_path / "home")
+    path = home / "models.toml"
+
+    def remove_gateway(doc):
+        del doc["providers"]["zhongkey"]
+        for alias in list(doc["models"]):
+            if doc["models"][alias]["provider"] == "zhongkey":
+                del doc["models"][alias]
+
+    legacy = tomlkit.parse(path.read_text())
+    del legacy["presets_version"]
+    remove_gateway(legacy)
+    legacy["models"]["zhongkey_glm"] = legacy["models"]["default_fast"].unwrap()
+    path.write_text(tomlkit.dumps(legacy))
+    ensure_home(home)
+    upgraded = tomlkit.parse(path.read_text())
+    assert upgraded["providers"]["zhongkey"]["api_key_env"] == "ZHONGKEY_API_KEY"
+    assert upgraded["models"]["zhongkey_glm"]["provider"] == "deepseek"
+    assert upgraded["models"]["zhongkey_kimi"]["remote_id"] == "kimi-k3.1-pro"
+    remove_gateway(upgraded)
+    path.write_text(tomlkit.dumps(upgraded))
+    ensure_home(home)
+    assert "zhongkey" not in tomlkit.parse(path.read_text())["providers"]
