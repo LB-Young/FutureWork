@@ -37,13 +37,15 @@ class MediaGateway:
         model = self.config["models"]["models"][alias]
         provider = self.config["models"]["providers"][model["provider"]]
         extra = model.get("extra_body", {})
-        protocol = extra.get("protocol", "")
+        protocol = extra.get("protocol")
+        if not protocol and provider["adapter"] == "openai_chat":
+            protocol = "openai_video" if kind == "video_generation" else "openai_images"
         base = model.get("base_url", provider["base_url"]).rstrip("/")
-        group_env = extra.get("api_key_env") if base == "https://www.zhongkey.com/v1" else None
+        group_env = extra.get("api_key_env") if base == extra.get("key_base_url") else None
         key = (api_key({"api_key_env": group_env}) if group_env else "") or api_key(provider)
         if not key and not provider.get("allow_no_key", False):
             raise RuntimeError(f"缺少模型密钥环境变量 {provider.get('api_key_env', '')}")
-        if image_url and kind != "image_edit" and protocol != "zhongkey_video":
+        if image_url and kind != "image_edit" and protocol != "content_tasks":
             raise ValueError("当前模型不支持参考图")
         if kind == "image_edit" and not image_url:
             raise ValueError("图片编辑需要 image_url")
@@ -76,13 +78,13 @@ class MediaGateway:
                 status = data["output"]["task_status"]
                 if status != "SUCCEEDED":
                     raise RuntimeError(f"媒体任务 {task_id} 失败：{status}")
-            elif protocol in {"zhongkey_video", "openai_video"}:
-                return await self._video(client, base, headers, model, prompt, image_url)
+            elif protocol in {"content_tasks", "openai_video"}:
+                return await self._video(client, base, headers, model, prompt, image_url, protocol)
             elif protocol == "openai_images" and kind == "image_edit":
                 from .vision import VisionGateway
                 source = VisionGateway(self.config)._image_url(image_url)
                 if not source.startswith("data:"):
-                    raise ValueError("中科云图片编辑需要工作区内的图片文件")
+                    raise ValueError("图片编辑需要工作区内的图片文件")
                 mime, encoded = source[5:].split(";base64,", 1)
                 response = await client.post(base + "/images/edits", headers=headers,
                                              data={"model": model["remote_id"], "prompt": prompt},
@@ -148,18 +150,21 @@ class MediaGateway:
         visit(data)
         return paths
 
-    async def _video(self, client, base, headers, model, prompt, image_url):
-        extra = model["extra_body"]
-        native = extra["protocol"] == "zhongkey_video"
+    async def _video(self, client, base, headers, model, prompt, image_url, protocol):
+        extra = model.get("extra_body", {})
+        content_tasks = protocol == "content_tasks"
         payload = {**extra.get("parameters", {}), "model": model["remote_id"]}
-        if native:
-            endpoint = base.removesuffix("/v1") + "/api/v3/contents/generations/tasks"
+        if content_tasks:
+            path = extra.get("endpoint", "")
+            if not path.startswith("/") or path.startswith("//"):
+                raise ValueError("视频任务接口需要站内绝对路径")
+            endpoint = str(httpx.URL(base).copy_with(path=path.rstrip("/")))
             content = [{"type": "text", "text": prompt}]
             if image_url:
                 url = httpx.URL(image_url)
                 if url.scheme != "https" or not url.host or url.userinfo:
                     raise ValueError("视频参考图需要公网可访问的 HTTPS 地址")
-                role = "first_frame" if model["remote_id"].startswith("kling_") else "reference_image"
+                role = extra.get("image_role", "reference_image")
                 content.append({"type": "image_url", "image_url": {"url": image_url}, "role": role})
             response = await client.post(endpoint, headers=headers, json={**payload, "content": content})
         else:
@@ -188,10 +193,10 @@ class MediaGateway:
             response.raise_for_status()
             data = response.json()
 
-        urls = self._urls(data.get("content", {}) if native else data)
+        urls = self._urls(data.get("content", {}) if content_tasks else data)
         saved = []
         if not urls:
-            if native:
+            if content_tasks:
                 raise RuntimeError(f"视频任务 {task_id} 未返回视频地址")
             # OpenAI video jobs can expose the file via a separate authenticated endpoint.
             async with client.stream("GET", task_url + "/content", headers=headers) as response:

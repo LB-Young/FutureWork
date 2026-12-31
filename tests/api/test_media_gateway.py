@@ -192,3 +192,46 @@ def test_zhongkey_video_failure_and_timeout(zhongkey):
     zhongkey["media"]["task_timeout_seconds"] = 0
     result = asyncio.run(gateway.generate("video_generation", "cat"))
     assert result["status"] == "PENDING" and result["task_id"] == "task_2"
+
+
+@pytest.mark.parametrize("kind,path", [("image_generation", "/images/generations"), ("video_generation", "/videos")])
+def test_standard_media_needs_no_extra_protocol(tmp_path, monkeypatch, kind, path):
+    config = load_config(ensure_home(tmp_path))
+    config["models"]["providers"]["example"] = {
+        "adapter": "openai_chat", "api_key_env": "EXAMPLE_API_KEY", "base_url": "https://example.org/proxy/v1",
+    }
+    config["models"]["models"]["custom"] = {"model_type": kind, "provider": "example", "remote_id": "custom-id"}
+    config["media"]["aliases"][kind] = "custom"
+    monkeypatch.setenv("EXAMPLE_API_KEY", "test-only")
+
+    def respond(request):
+        assert str(request.url) == "https://example.org/proxy/v1" + path
+        assert request.headers["authorization"] == "Bearer test-only"
+        assert b"custom-id" in request.content
+        return httpx.Response(200, json={"id": "video_1", "status": "completed",
+                                         "data": [{"url": "https://example.org/result"}]})
+
+    result = asyncio.run(MediaGateway(config, httpx.MockTransport(respond)).generate(kind, "cat"))
+    assert result["urls"] == ["https://example.org/result"]
+
+
+def test_content_tasks_role_and_endpoint_follow_config(zhongkey, monkeypatch):
+    import json
+
+    zhongkey["media"]["aliases"]["video_generation"] = "zhongkey_seedance_2"
+    model = zhongkey["models"]["models"]["zhongkey_seedance_2"]
+    model["remote_id"] = "custom-id"
+    model["extra_body"].update(endpoint="/custom/tasks", image_role="first_frame")
+    zhongkey["models"]["providers"]["zhongkey"]["base_url"] = "https://example.org/v1"
+    monkeypatch.setenv("ZHONGKEY_SEEDANCE_API_KEY", "must-not-be-forwarded")
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer test-main"
+        assert str(request.url) == "https://example.org/custom/tasks"
+        assert json.loads(request.content)["content"][1]["role"] == "first_frame"
+        return httpx.Response(200, json={"id": "v", "status": "succeeded",
+                                         "content": {"video_url": "https://example.org/v.mp4"}})
+
+    gateway = MediaGateway(zhongkey, httpx.MockTransport(respond))
+    result = asyncio.run(gateway.generate("video_generation", "cat", "https://example.org/ref.jpg"))
+    assert result["urls"] == ["https://example.org/v.mp4"]

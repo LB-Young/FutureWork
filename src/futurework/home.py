@@ -224,7 +224,7 @@ def ensure_home(override: str | Path | None = None) -> Path:
             explanation.write_text(f"# {directory.name}\n\n{purpose}\n", encoding="utf-8")
     migrate_legacy_definitions(home)
     for source in resource_root.iterdir():
-        if not source.name.endswith(".toml") or source.name in {"environment.toml", "legacy_agent_profiles.toml"}:
+        if not source.name.endswith(".toml") or source.name in {"environment.toml", "legacy_agent_profiles.toml", "preset_updates.toml"}:
             continue
         target = home / source.name
         if not target.exists():
@@ -281,21 +281,41 @@ def ensure_home(override: str | Path | None = None) -> Path:
     bundled_models = tomlkit.parse(resource_root.joinpath("models.toml").read_text(encoding="utf-8"))
     user_models = tomlkit.parse(models_file.read_text(encoding="utf-8"))
     changed = False
-    # Only add new presets to the bundled endpoint. Respect deletions and custom aliases.
+    # Preset additions are versioned separately from protocol implementations.
     version = user_models.get("presets_version", 0)
-    if version in (0, 1) and "providers" in user_models and "models" in user_models:
-        providers = user_models["providers"]
-        bundled = bundled_models["providers"]["zhongkey"]
-        install = version == 0 and "zhongkey" not in providers
-        if install:
-            providers["zhongkey"] = bundled
-        if install or (version == 1 and providers.get("zhongkey") == bundled):
-            for alias, model in bundled_models["models"].items():
-                if model.get("provider") != "zhongkey" or alias in user_models["models"]:
+    if version < bundled_models["presets_version"] and "providers" in user_models and "models" in user_models:
+        with resource_root.joinpath("preset_updates.toml").open("rb") as source:
+            updates = tomlkit.parse(source.read().decode("utf-8"))
+        for update in updates.get("media_update", []):
+            if version >= update["version"]:
+                continue
+            presets = {m["remote_id"]: m["extra_body"] for m in bundled_models["models"].values()
+                       if m["provider"] == update["provider"] and m.get("model_type") == "video_generation"}
+            for model in user_models["models"].values():
+                extra = model.get("extra_body", {})
+                preset = presets.get(model.get("remote_id"))
+                if (model.get("provider") != update["provider"] or not preset
+                        or update["protocols"].get(extra.get("protocol", "")) != preset["protocol"]):
                     continue
-                if install or model.get("model_type") in {"image_generation", "image_edit", "video_generation"}:
-                    user_models["models"][alias] = model
-        user_models["presets_version"] = 2
+                extra["protocol"] = preset["protocol"]
+                for field in update["fields"]:
+                    if field in preset:
+                        extra.setdefault(field, preset[field])
+        for update in updates["add"]:
+            if version >= update["version"]:
+                continue
+            name = update["provider"]
+            bundled = bundled_models["providers"][name]
+            providers = user_models["providers"]
+            if update.get("new_provider"):
+                if name in providers:
+                    continue
+                providers[name] = bundled
+            if providers.get(name) != bundled:
+                continue
+            for alias in update["aliases"]:
+                user_models["models"].setdefault(alias, bundled_models["models"][alias])
+        user_models["presets_version"] = bundled_models["presets_version"]
         changed = True
     for alias, model in user_models.get("models", {}).items():
         reference = bundled_models["models"].get(alias)

@@ -127,3 +127,19 @@ def test_truncated_tool_turn_retries_without_replaying_tools(tmp_path, monkeypat
     events = [json.loads(line) for line in (directory / "model_calls.jsonl").read_text().splitlines()]
     assert [e["error_type"] for e in events if e["type"] == "model_error"] == ["ModelOutputTruncated"]
     assert len(seen) == 3
+
+
+def test_anthropic_preset_uses_messages(tmp_path, monkeypatch):
+    config = load_config(ensure_home(tmp_path))
+    monkeypatch.setenv("ZHONGKEY_API_KEY", "test-only")
+    original = httpx.AsyncClient
+
+    def respond_messages(request):
+        assert str(request.url) == "https://www.zhongkey.com/v1/messages"
+        assert request.headers["x-api-key"] == "test-only"
+        assert json.loads(request.content)["model"] == "claude-sonnet-4-6"
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "ok"}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond_messages), **kw))
+    request = ModelRequest("zhongkey_claude", [{"role": "user", "content": "hello"}])
+    assert asyncio.run(ModelGateway(config).generate(request)).text == "ok"

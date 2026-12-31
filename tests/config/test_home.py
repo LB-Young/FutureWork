@@ -218,8 +218,34 @@ def test_zhongkey_chat_install_upgrades_only_media(tmp_path):
     path.write_text(tomlkit.dumps(doc))
     ensure_home(home)
     updated = tomlkit.parse(path.read_text())
-    assert updated["presets_version"] == 2
+    assert updated["presets_version"] == 3
     assert "zhongkey_kimi" not in updated["models"]
     assert updated["models"]["zhongkey_gpt_image_2"]["model_type"] == "image_generation"
     assert updated["models"]["zhongkey_seedance_2"]["model_type"] == "video_generation"
     assert (home / "media.toml").read_bytes() == media
+
+
+def test_media_protocol_upgrade_preserves_custom_parameters(tmp_path):
+    import tomlkit
+
+    home = ensure_home(tmp_path)
+    path = home / "models.toml"
+    doc = tomlkit.parse(path.read_text())
+    doc["presets_version"] = 2
+    del doc["providers"]["zhongkey_anthropic"]
+    del doc["models"]["zhongkey_claude"]
+    extra = doc["models"]["zhongkey_kling_4_5_preview"]["extra_body"]
+    extra["protocol"] = "zhongkey_video"
+    extra["parameters"]["duration"] = 10
+    for field in ("key_base_url", "image_role", "endpoint"):
+        del extra[field]
+    path.write_text(tomlkit.dumps(doc))
+    ensure_home(home)
+    upgraded = tomlkit.parse(path.read_text())
+    assert upgraded["providers"]["zhongkey_anthropic"]["adapter"] == "anthropic_messages"
+    video = upgraded["models"]["zhongkey_kling_4_5_preview"]["extra_body"]
+    assert video["protocol"] == "content_tasks"
+    assert video["image_role"] == "first_frame"
+    assert video["parameters"]["duration"] == 10
+    assert video["endpoint"] == "/api/v3/contents/generations/tasks"
+    assert video["key_base_url"] == "https://www.zhongkey.com/v1"

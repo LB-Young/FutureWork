@@ -1,7 +1,7 @@
 # Model aliases and provider instances; keys are environment references only.
 # context_window is the effective input plus output limit of this deployment.
 schema_version = 1
-presets_version = 2
+presets_version = 3
 
 [providers.deepseek]
 adapter = "openai_chat"
@@ -38,6 +38,12 @@ bamboo_model = "minimax-m3"
 adapter = "openai_chat"
 base_url = "https://www.zhongkey.com/v1"
 api_key_env = "ZHONGKEY_API_KEY"
+
+[providers.zhongkey_anthropic]
+adapter = "anthropic_messages"
+base_url = "https://www.zhongkey.com"
+api_key_env = "ZHONGKEY_API_KEY"
+api_version = "2023-06-01"
 
 [providers.openrouter]
 adapter = "openai_chat"
@@ -151,6 +157,12 @@ context_window = 32768
 provider = "vllm"
 remote_id = "Qwen/Qwen2.5-7B-Instruct"
 supports_tools = false
+
+[models.zhongkey_claude]
+context_window = 64000
+provider = "zhongkey_anthropic"
+remote_id = "claude-sonnet-4-6"
+supports_tools = true
 
 [models.zhongkey_deepseek]
 context_window = 64000
@@ -326,8 +338,11 @@ remote_id = "seedance_2"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_seedance_2.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "reference_image"
 api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_seedance_2_fast]
@@ -337,8 +352,11 @@ remote_id = "seedance_2_fast"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_seedance_2_fast.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "reference_image"
 api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_seedance_2_mini]
@@ -348,8 +366,11 @@ remote_id = "seedance_2_mini"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_seedance_2_mini.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "reference_image"
 api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_seedance_2_5]
@@ -359,8 +380,11 @@ remote_id = "seedance_2.5"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_seedance_2_5.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "reference_image"
 api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_seedance_2_5_flash]
@@ -370,8 +394,11 @@ remote_id = "seedance_2.5_flash"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_seedance_2_5_flash.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "reference_image"
 api_key_env = "ZHONGKEY_SEEDANCE_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_happywan]
@@ -381,8 +408,11 @@ remote_id = "happywan"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_happywan.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "reference_image"
 api_key_env = "ZHONGKEY_HAPPYWAN_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_happywan_prime]
@@ -392,8 +422,11 @@ remote_id = "happywan_prime"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_happywan_prime.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "reference_image"
 api_key_env = "ZHONGKEY_HAPPYWAN_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_kling_4_5_preview]
@@ -403,8 +436,11 @@ remote_id = "kling_4.5_preview"
 model_type = "video_generation"
 supports_tools = false
 [models.zhongkey_kling_4_5_preview.extra_body]
-protocol = "zhongkey_video"
+protocol = "content_tasks"
+endpoint = "/api/v3/contents/generations/tasks"
+image_role = "first_frame"
 api_key_env = "ZHONGKEY_KLING_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"
 parameters = { duration = 5, resolution = "480p", ratio = "16:9" }
 
 [models.zhongkey_wan3]
@@ -416,3 +452,4 @@ supports_tools = false
 [models.zhongkey_wan3.extra_body]
 protocol = "openai_video"
 api_key_env = "ZHONGKEY_WAN3_API_KEY"
+key_base_url = "https://www.zhongkey.com/v1"

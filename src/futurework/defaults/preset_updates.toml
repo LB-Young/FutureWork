@@ -1,0 +1,27 @@
+[[media_update]]
+version = 3
+provider = "zhongkey"
+protocols = { zhongkey_video = "content_tasks", openai_video = "openai_video" }
+fields = ["endpoint", "image_role", "key_base_url"]
+
+[[add]]
+version = 1
+provider = "zhongkey"
+new_provider = true
+aliases = ["zhongkey_deepseek", "zhongkey_kimi", "zhongkey_glm", "zhongkey_minimax", "zhongkey_gemini"]
+
+[[add]]
+version = 2
+provider = "zhongkey"
+aliases = ["zhongkey_gpt_image_2", "zhongkey_gpt_image_2_5_flare", "zhongkey_gpt_image_2_5_sunburst",
+           "zhongkey_gpt_image_2_6_flare", "zhongkey_gpt_image_2_6_sunburst", "zhongkey_seedream",
+           "zhongkey_image_edit", "zhongkey_wan3",
+           "zhongkey_seedance_2", "zhongkey_seedance_2_fast", "zhongkey_seedance_2_mini",
+           "zhongkey_seedance_2_5", "zhongkey_seedance_2_5_flash", "zhongkey_happywan",
+           "zhongkey_happywan_prime", "zhongkey_kling_4_5_preview"]
+
+[[add]]
+version = 3
+provider = "zhongkey_anthropic"
+new_provider = true
+aliases = ["zhongkey_claude"]

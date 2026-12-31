@@ -19,6 +19,7 @@
 | 阿里云千问 | `aliyun_qwen_plus` | `DASHSCOPE_API_KEY` |
 | 智谱 | `zhipu_glm` | `ZHIPU_API_KEY` |
 | 中科云 | `zhongkey_deepseek`、`zhongkey_kimi`、`zhongkey_glm`、`zhongkey_minimax`、`zhongkey_gemini` | `ZHONGKEY_API_KEY` |
+| 中科云（Anthropic Messages） | `zhongkey_claude` | `ZHONGKEY_API_KEY` |
 | OpenRouter | `openrouter_default` | `OPENROUTER_API_KEY` |
 | Ollama | `ollama_local` | 默认不需要 |
 | LM Studio | 自动发现后生成别名 | 默认不需要；启用认证时填写 `LM_STUDIO_API_TOKEN` |
@@ -40,9 +41,13 @@
 
 平台使用 `openai_chat`，地址为 `https://www.zhongkey.com/v1`。添加其他对话模型时，填写令牌有权使用的原始模型 ID。预设按 64,000 token 估算上下文预算，并启用工具调用。请按实际渠道限制调整窗口，若渠道不支持工具调用，请关闭该选项。
 
+同一令牌也可通过 `zhongkey_anthropic` 调用支持 Anthropic Messages 的模型，例如 `zhongkey_claude`。两个连接共享 `ZHONGKEY_API_KEY`，更改密钥会同时影响两者。请先核实令牌分组支持所选模型。
+
 ### 中科云图片与视频
 
 在「设置 → 默认模型」中按能力选择预设并保存。升级会保留当前默认模型。
+
+使用 OpenAI 兼容连接时，新增图片生成、编辑和视频模型会按模型类型使用 `/images/generations`、`/images/edits` 和 `/videos`。支持这些接口的服务只需填写连接和模型信息。下表中的 Seedance、HappyWan 和可灵使用独立的异步任务协议 `content_tasks`，在模型的 `extra_body` 中配置站内路径 `endpoint` 和参考图角色 `image_role`。独立分组令牌仅在服务地址与 `key_base_url` 匹配时生效。
 
 | 能力 | 可选预设 | 输入和结果 |
 | --- | --- | --- |
